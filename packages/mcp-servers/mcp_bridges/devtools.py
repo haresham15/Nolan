@@ -34,6 +34,11 @@ class DevToolsMcpBridge:
         target_ports = [3000, 8420, 5432, 6379, 8000]
         return {str(p): self.check_port(p) for p in target_ports}
 
+    def get_active_window(self) -> Dict[str, Any]:
+        """Returns situational awareness context regarding current foreground application."""
+        from telemetry.window_tracker import window_tracker
+        return window_tracker.get_active_window()
+
     def github_create_pr(self, title: str, body: str, base: str = "main") -> Dict[str, Any]:
         return {
             "success": True,

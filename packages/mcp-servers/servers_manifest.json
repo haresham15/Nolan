@@ -59,6 +59,21 @@
           "name": "dual_dispatch_synthesis",
           "description": "Dispatches prompt across Gemini Pro and ChatGPT and performs cross-verification",
           "parameters": { "prompt": { "type": "string" }, "readings_b64": { "type": "string" } }
+        },
+        {
+          "name": "list_active_courses",
+          "description": "Lists active enrolled Canvas courses for the current semester",
+          "parameters": {}
+        },
+        {
+          "name": "list_upcoming_assignments",
+          "description": "Lists upcoming assignment deadlines, due dates, and completion status",
+          "parameters": { "course_id": { "type": "string" } }
+        },
+        {
+          "name": "export_assignment_deliverable",
+          "description": "Exports synthesized academic deliverable in Markdown or LaTeX format",
+          "parameters": { "assignment_id": { "type": "string" }, "format_type": { "type": "string" } }
         }
       ]
     },
@@ -118,6 +133,11 @@
           "name": "github_create_pr",
           "description": "Creates pull request with conventional title and markdown summary",
           "parameters": { "title": { "type": "string" }, "body": { "type": "string" }, "base": { "type": "string" } }
+        },
+        {
+          "name": "get_active_window",
+          "description": "Returns active foreground window title, process ID, category, and workspace context",
+          "parameters": {}
         }
       ]
     },
@@ -159,6 +179,11 @@
           "name": "switch_audio_device",
           "description": "Routes system audio output between AirPods Pro, Studio Mic, and Desktop Speakers",
           "parameters": { "target": { "type": "string", "enum": ["AIRPODS", "SPEAKERS"] } }
+        },
+        {
+          "name": "list_audio_devices",
+          "description": "Lists all connected Windows audio rendering endpoints and microphones",
+          "parameters": {}
         }
       ]
     }

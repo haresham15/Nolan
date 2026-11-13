@@ -22,6 +22,9 @@ from mcp_bridges import (
     DevToolsMcpBridge,
     WorkspaceMcpBridge,
     CreativeMediaMcpBridge,
+    gemini_mcp_adapter,
+    claude_mcp_adapter,
+    chatgpt_mcp_adapter,
 )
 
 
@@ -45,23 +48,37 @@ class McpClientPool:
             "devtools": DevToolsMcpBridge(),
             "workspace": WorkspaceMcpBridge(),
             "creative_media": CreativeMediaMcpBridge(),
+            "gemini_adapter": gemini_mcp_adapter,
+            "claude_adapter": claude_mcp_adapter,
+            "chatgpt_adapter": chatgpt_mcp_adapter,
         }
 
         self.servers: Dict[str, McpServerInfo] = {
             "mcp-antigravity": McpServerInfo(
                 "mcp-antigravity",
-                bridge_instance=self.bridges["antigravity"],
-                tools=["read_file", "edit_file", "agy_cli_exec"]
+                bridge_instance=self.bridges["gemini_adapter"],
+                tools=["read_file", "edit_file", "agy_cli_exec", "gemini_argon_plan", "gemini_flash_polish"]
             ),
             "mcp-claude-code": McpServerInfo(
                 "mcp-claude-code",
-                bridge_instance=self.bridges["claude_code"],
-                tools=["worktree_create", "worktree_exec"]
+                bridge_instance=self.bridges["claude_adapter"],
+                tools=["worktree_create", "worktree_exec", "claude_engineer"]
+            ),
+            "mcp-chatgpt": McpServerInfo(
+                "mcp-chatgpt",
+                bridge_instance=self.bridges["chatgpt_adapter"],
+                tools=["chatgpt_synthesize"]
             ),
             "mcp-academic-split": McpServerInfo(
                 "mcp-academic-split",
                 bridge_instance=self.bridges["academic_split"],
-                tools=["fetch_canvas_rubric", "dual_dispatch_synthesis"]
+                tools=[
+                    "fetch_canvas_rubric",
+                    "dual_dispatch_synthesis",
+                    "list_active_courses",
+                    "list_upcoming_assignments",
+                    "export_assignment_deliverable"
+                ]
             ),
             "mcp-smart-home": McpServerInfo(
                 "mcp-smart-home",
@@ -76,7 +93,7 @@ class McpClientPool:
             "mcp-devtools": McpServerInfo(
                 "mcp-devtools",
                 bridge_instance=self.bridges["devtools"],
-                tools=["git_status", "list_ports", "github_create_pr"]
+                tools=["git_status", "list_ports", "github_create_pr", "get_active_window"]
             ),
             "mcp-workspace": McpServerInfo(
                 "mcp-workspace",
@@ -86,7 +103,7 @@ class McpClientPool:
             "mcp-creative-media": McpServerInfo(
                 "mcp-creative-media",
                 bridge_instance=self.bridges["creative_media"],
-                tools=["davinci_render_status", "spotify_control", "switch_audio_device"]
+                tools=["davinci_render_status", "spotify_control", "switch_audio_device", "list_audio_devices"]
             ),
         }
 
@@ -113,7 +130,12 @@ class McpClientPool:
         if server.bridge_instance and hasattr(server.bridge_instance, tool_name):
             method = getattr(server.bridge_instance, tool_name)
             try:
-                res = method(**arguments)
+                if asyncio.iscoroutinefunction(method):
+                    res = await method(**arguments)
+                else:
+                    res = method(**arguments)
+                    if asyncio.iscoroutine(res):
+                        res = await res
                 return {"success": True, "server": server_name, "tool": tool_name, "result": res}
             except Exception as e:
                 return {"success": False, "error": str(e)}

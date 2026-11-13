@@ -15,15 +15,29 @@ import { MediaTelemetryDeck } from "@/components/MediaTelemetryDeck";
 import { MemoryVault } from "@/components/MemoryVault";
 import { SystemHealthMonitor } from "@/components/SystemHealthMonitor";
 import { SpotlightCommandBar } from "@/components/SpotlightCommandBar";
-import { Terminal, Shield, Zap, Search, Mic, LayoutGrid, Camera, AlertOctagon } from "lucide-react";
+import { McpExplorerModal } from "@/components/McpExplorerModal";
+import { Terminal, Shield, Zap, Search, Mic, LayoutGrid, Camera, AlertOctagon, Network, Monitor } from "lucide-react";
 
 export default function JarvisHudDashboard() {
-  const { wsConnected, initWebSocket, triggerProtocol, setSpotlightOpen, sendCommand } = useJarvisHudStore();
+  const {
+    wsConnected,
+    initWebSocket,
+    triggerProtocol,
+    setSpotlightOpen,
+    sendCommand,
+    mcpServers,
+    setMcpExplorerOpen,
+    activeWindow,
+    fetchActiveWindow,
+  } = useJarvisHudStore();
   const [screenOcrStatus, setScreenOcrStatus] = useState<string | null>(null);
 
   useEffect(() => {
     initWebSocket();
-  }, [initWebSocket]);
+    fetchActiveWindow();
+    const interval = setInterval(fetchActiveWindow, 5000);
+    return () => clearInterval(interval);
+  }, [initWebSocket, fetchActiveWindow]);
 
   const handleTileGlazeWm = async () => {
     try {
@@ -56,6 +70,9 @@ export default function JarvisHudDashboard() {
       {/* Floating Spotlight Command Bar */}
       <SpotlightCommandBar />
 
+      {/* Floating MCP Client Pool Explorer Modal */}
+      <McpExplorerModal />
+
       {/* Top Navigation Bar */}
       <header className="flex items-center justify-between px-5 py-3 rounded-xl bg-jarvis-surface/80 border border-jarvis-border/60 backdrop-blur-md">
         <div className="flex items-center gap-3">
@@ -75,8 +92,30 @@ export default function JarvisHudDashboard() {
           </div>
         </div>
 
+        {/* Situational Awareness Active Window Ticker */}
+        {activeWindow && (
+          <div
+            className="hidden 2xl:flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-jarvis-card border border-jarvis-border/60 text-[11px] font-mono text-neutral-300 max-w-sm truncate"
+            title={`Active: ${activeWindow.title} (${activeWindow.process_name})`}
+          >
+            <Monitor className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+            <span className="truncate text-neutral-400">
+              <span className="text-jarvis-cyan font-semibold">[{activeWindow.category}]</span>{" "}
+              {activeWindow.title || activeWindow.process_name}
+            </span>
+          </div>
+        )}
+
         {/* Quick Protocol & Desktop Layout Triggers */}
         <div className="hidden lg:flex items-center gap-2">
+          <button
+            onClick={() => setMcpExplorerOpen(true)}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-jarvis-card hover:bg-jarvis-border border border-jarvis-cyan/30 text-xs font-mono text-jarvis-cyan transition-colors"
+            title="Inspect & Test Connected MCP Bridges"
+          >
+            <Network className="w-3.5 h-3.5 text-jarvis-cyan" />
+            <span>MCPs ({mcpServers.length || 11})</span>
+          </button>
           <button
             onClick={() => triggerProtocol("PROTOCOL_02_DEEP_SPRINT")}
             className="px-2.5 py-1.5 rounded-lg bg-jarvis-card hover:bg-jarvis-border border border-jarvis-border text-xs font-mono text-jarvis-cyan transition-colors"

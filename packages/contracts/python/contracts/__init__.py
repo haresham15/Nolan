@@ -17,6 +17,16 @@ from .schemas import (
     WebSocketEvent,
 )
 
+from .mcp_protocol import (
+    JsonRpcRequest,
+    JsonRpcResponse,
+    McpToolDefinition,
+    McpInitializeResult,
+    create_init_request,
+    create_tools_list_request,
+    create_tool_call_request,
+)
+
 __all__ = [
     "PermissionTier",
     "PermissionResolution",
@@ -34,4 +44,11 @@ __all__ = [
     "LightingState",
     "IotEntityState",
     "WebSocketEvent",
+    "JsonRpcRequest",
+    "JsonRpcResponse",
+    "McpToolDefinition",
+    "McpInitializeResult",
+    "create_init_request",
+    "create_tools_list_request",
+    "create_tool_call_request",
 ]

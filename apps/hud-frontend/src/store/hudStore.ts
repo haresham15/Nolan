@@ -55,19 +55,40 @@ export interface ModelMetric {
   status: "ONLINE" | "BUSY" | "STANDBY";
 }
 
+export interface McpServerData {
+  name: string;
+  status: string;
+  latency_ms: number;
+  tool_count: number;
+  tools: string[];
+}
+
+export interface ActiveWindowData {
+  title: string;
+  process_name: string;
+  pid: number;
+  category: string;
+  is_dev_environment: boolean;
+  timestamp_iso: string;
+}
+
 interface JarvisHudState {
   wsConnected: boolean;
   spotlightOpen: boolean;
+  mcpExplorerOpen: boolean;
   voiceState: "idle" | "listening" | "thinking" | "speaking" | "interrupted";
   messages: ChatMessage[];
   currentDag: DagState | null;
   pendingGates: PermissionGate[];
   lighting: LightingData;
   modelMetrics: Record<string, ModelMetric>;
+  mcpServers: McpServerData[];
+  activeWindow: ActiveWindowData | null;
   activeProtocol: string | null;
 
   // Actions
   setSpotlightOpen: (open: boolean) => void;
+  setMcpExplorerOpen: (open: boolean) => void;
   setVoiceState: (state: "idle" | "listening" | "thinking" | "speaking" | "interrupted") => void;
   addMessage: (msg: ChatMessage) => void;
   updateDag: (dag: DagState) => void;
@@ -77,6 +98,9 @@ interface JarvisHudState {
   updateLighting: (data: Partial<LightingData>) => Promise<void>;
   sendCommand: (prompt: string, inputMode?: "TEXT" | "VOICE") => Promise<void>;
   triggerProtocol: (protocolId: string) => Promise<void>;
+  fetchMcpServers: () => Promise<void>;
+  fetchActiveWindow: () => Promise<void>;
+  callMcpTool: (serverName: string, toolName: string, args: Record<string, any>) => Promise<any>;
   initWebSocket: () => void;
 }
 
@@ -86,6 +110,7 @@ const WS_URL = "ws://127.0.0.1:8420/ws/hud";
 export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
   wsConnected: false,
   spotlightOpen: false,
+  mcpExplorerOpen: false,
   voiceState: "idle",
   messages: [
     {
@@ -113,9 +138,12 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
     GEMINI_PRO: { name: "Gemini Pro", role: "Academic Grounding", latency_ms: 190, tokens_used: 2100, status: "STANDBY" },
     CHATGPT: { name: "ChatGPT", role: "Academic Synthesis", latency_ms: 240, tokens_used: 1800, status: "STANDBY" },
   },
+  mcpServers: [],
+  activeWindow: null,
   activeProtocol: null,
 
   setSpotlightOpen: (open) => set({ spotlightOpen: open }),
+  setMcpExplorerOpen: (open) => set({ mcpExplorerOpen: open }),
   setVoiceState: (state) => set({ voiceState: state }),
 
   addMessage: (msg) =>
@@ -232,6 +260,43 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
     }
   },
 
+  fetchMcpServers: async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/mcp/servers`);
+      if (res.ok) {
+        const servers = await res.json();
+        set({ mcpServers: servers });
+      }
+    } catch (err) {
+      console.error("Failed to fetch MCP servers:", err);
+    }
+  },
+
+  fetchActiveWindow: async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/telemetry/active_window`);
+      if (res.ok) {
+        const data = await res.json();
+        set({ activeWindow: data });
+      }
+    } catch (err) {
+      console.error("Failed to fetch active window:", err);
+    }
+  },
+
+  callMcpTool: async (serverName: string, toolName: string, args: Record<string, any>) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/mcp/${serverName}/call`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tool_name: toolName, arguments: args }),
+      });
+      return await res.json();
+    } catch (err) {
+      return { success: false, error: String(err) };
+    }
+  },
+
   initWebSocket: () => {
     let ws: WebSocket | null = null;
     const connect = () => {
@@ -247,6 +312,8 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
             if (event_type === "handshake.ready") {
               if (payload.lighting) set({ lighting: payload.lighting });
               if (payload.pending_gates) set({ pendingGates: payload.pending_gates });
+              if (payload.mcp_servers) set({ mcpServers: payload.mcp_servers });
+              if (payload.active_window) set({ activeWindow: payload.active_window });
             } else if (event_type === "hydrogen.dag.initialized") {
               get().updateDag(payload);
             } else if (event_type === "hydrogen.dag.node_update") {

@@ -1,0 +1,61 @@
+{
+  "shortcut_name": "Ask Jarvis",
+  "description": "Voice-triggered desktop AI orchestration and smart-home command bridge for J.A.R.V.I.S.",
+  "invocation_phrase": "Hey Siri, Ask Jarvis",
+  "version": "1.0.0",
+  "target_endpoint": "http://127.0.0.1:8420/api/v1/siri/webhook",
+  "auth_type": "HMAC-SHA256",
+  "workflow_steps": [
+    {
+      "step": 1,
+      "action": "DictateText",
+      "parameters": {
+        "prompt": "What would you like Jarvis to do, sir?",
+        "language": "en-US"
+      },
+      "output_variable": "voice_transcript"
+    },
+    {
+      "step": 2,
+      "action": "GetBatteryLevel",
+      "output_variable": "battery_level"
+    },
+    {
+      "step": 3,
+      "action": "GetCurrentFocusMode",
+      "output_variable": "ios_focus_mode"
+    },
+    {
+      "step": 4,
+      "action": "GenerateHmacSignature",
+      "algorithm": "SHA256",
+      "secret_token": "JARVIS_SIRI_SECRET_2026",
+      "payload_source": "request_body"
+    },
+    {
+      "step": 5,
+      "action": "GetContentsOfURL",
+      "method": "POST",
+      "url": "http://127.0.0.1:8420/api/v1/siri/webhook",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Siri-Signature": "[HMAC_SIGNATURE_HEX]"
+      },
+      "body_json": {
+        "voice_transcript": "[voice_transcript]",
+        "ios_focus_mode": "[ios_focus_mode]",
+        "battery_level": "[battery_level]",
+        "timestamp": "[CurrentDate.ISO8601]"
+      }
+    },
+    {
+      "step": 6,
+      "action": "SpeakText",
+      "parameters": {
+        "text": "[Response.response.voice_response.content]",
+        "rate": 0.52,
+        "pitch": 0.95
+      }
+    }
+  ]
+}

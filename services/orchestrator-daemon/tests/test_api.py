@@ -86,3 +86,29 @@ def test_memories_crud_lifecycle():
     del_res = client.delete(f"/api/v1/memories/{mem_id}")
     assert del_res.status_code == 200
     assert del_res.json()["status"] == "DELETED"
+
+
+def test_active_window_telemetry_endpoint():
+    res = client.get("/api/v1/telemetry/active_window")
+    assert res.status_code == 200
+    data = res.json()
+    assert "title" in data
+    assert "process_name" in data
+    assert "category" in data
+
+
+def test_siri_webhook_endpoint():
+    res = client.post(
+        "/api/v1/siri/webhook",
+        json={
+            "voice_transcript": "I am heading back to my desk in 5 minutes.",
+            "ios_focus_mode": "Work",
+            "battery_level": 0.88,
+        },
+        headers={"X-Siri-Signature": "sample_signature"}
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["status"] == "RECEIVED"
+    assert data["device"] == "iPhone"
+    assert data["battery"] == 0.88

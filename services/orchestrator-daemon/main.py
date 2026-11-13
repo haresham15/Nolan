@@ -46,6 +46,7 @@ from protocols.protocol_engine import protocol_engine
 from mcp.client_pool import mcp_pool
 from integrations import glazewm, screen_capture, git_engine
 from telemetry.hardware import hardware_monitor
+from telemetry.window_tracker import window_tracker
 from hydrogen_router.ast_slicer import ast_slicer
 
 app = FastAPI(
@@ -129,6 +130,7 @@ async def hud_websocket_endpoint(websocket: WebSocket):
             "mcp_servers": mcp_pool.list_servers(),
             "lighting": active_lighting.model_dump(),
             "pending_gates": [g.model_dump() for g in permission_engine.pending_gates.values()],
+            "active_window": window_tracker.get_active_window(),
         }
     })
     try:
@@ -342,6 +344,12 @@ async def trigger_glazewm_tiling():
 async def get_hardware_telemetry():
     """Returns live Windows 11 CPU, RAM, Disk, and Battery diagnostics."""
     return hardware_monitor.get_system_summary()
+
+
+@app.get("/api/v1/telemetry/active_window")
+async def get_active_window_telemetry():
+    """Returns situational awareness context regarding current foreground application."""
+    return window_tracker.get_active_window()
 
 
 @app.get("/api/v1/git/diff")
