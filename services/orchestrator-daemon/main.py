@@ -39,11 +39,12 @@ from contracts.schemas import (
     WebSocketEvent,
 )
 from hydrogen_router import HydrogenRouter
-from security import scrubber, permission_engine, sandbox
+from security import scrubber, permission_engine, sandbox, keyring_bridge
 from database.db import db
 from agents.agent_matrix import dispatcher
 from protocols.protocol_engine import protocol_engine
 from mcp.client_pool import mcp_pool
+from integrations import glazewm, screen_capture
 
 app = FastAPI(
     title="Project J.A.R.V.I.S. Local Daemon",
@@ -299,3 +300,37 @@ async def set_iot_lighting(state: LightingState):
 @app.get("/api/v1/mcp/servers")
 async def get_mcp_servers():
     return mcp_pool.list_servers()
+
+
+@app.post("/api/v1/mcp/{server_name}/call")
+async def call_mcp_tool(server_name: str, payload: Dict[str, Any]):
+    tool_name = payload.get("tool_name", "")
+    arguments = payload.get("arguments", {})
+    return await mcp_pool.call_tool(server_name, tool_name, arguments)
+
+
+@app.get("/api/v1/credentials/status")
+async def get_credentials_status():
+    """Returns boolean presence of encrypted API keys in Windows DPAPI vault."""
+    return keyring_bridge.list_keys()
+
+
+@app.post("/api/v1/credentials/{key_name}")
+async def set_credential(key_name: str, payload: Dict[str, str]):
+    secret = payload.get("secret", "")
+    if not secret:
+        raise HTTPException(status_code=400, detail="Secret value cannot be empty.")
+    keyring_bridge.set_secret(key_name, secret)
+    return {"success": True, "key_name": key_name, "status": "ENCRYPTED_IN_DPAPI_VAULT"}
+
+
+@app.post("/api/v1/context/screen")
+async def capture_screen_context():
+    """Captures active foreground window and extracts OCR context."""
+    return screen_capture.capture_active_window()
+
+
+@app.post("/api/v1/glazewm/tile")
+async def trigger_glazewm_tiling():
+    """Tiles Antigravity IDE (65%) and J.A.R.V.I.S. HUD (35%)."""
+    return glazewm.tile_deep_engineering_split()

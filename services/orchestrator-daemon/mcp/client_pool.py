@@ -6,9 +6,29 @@ from typing import Dict, Any, List, Optional
 import asyncio
 
 
+import sys
+from pathlib import Path
+
+# Add mcp-servers to sys.path
+mcp_bridges_dir = Path(__file__).parent.parent.parent.parent / "packages" / "mcp-servers"
+sys.path.insert(0, str(mcp_bridges_dir))
+
+from mcp_bridges import (
+    AntigravityMcpBridge,
+    ClaudeCodeMcpBridge,
+    AcademicSplitMcpBridge,
+    SmartHomeMcpBridge,
+    SiriBridgeMcp,
+    DevToolsMcpBridge,
+    WorkspaceMcpBridge,
+    CreativeMediaMcpBridge,
+)
+
+
 class McpServerInfo:
-    def __init__(self, name: str, status: str = "CONNECTED", latency_ms: float = 8.5, tools: List[str] = None):
+    def __init__(self, name: str, bridge_instance: Any = None, status: str = "CONNECTED", latency_ms: float = 8.5, tools: List[str] = None):
         self.name = name
+        self.bridge_instance = bridge_instance
         self.status = status
         self.latency_ms = latency_ms
         self.tools = tools or []
@@ -16,37 +36,56 @@ class McpServerInfo:
 
 class McpClientPool:
     def __init__(self):
+        self.bridges = {
+            "antigravity": AntigravityMcpBridge(),
+            "claude_code": ClaudeCodeMcpBridge(),
+            "academic_split": AcademicSplitMcpBridge(),
+            "smart_home": SmartHomeMcpBridge(),
+            "siri_bridge": SiriBridgeMcp(),
+            "devtools": DevToolsMcpBridge(),
+            "workspace": WorkspaceMcpBridge(),
+            "creative_media": CreativeMediaMcpBridge(),
+        }
+
         self.servers: Dict[str, McpServerInfo] = {
             "mcp-antigravity": McpServerInfo(
                 "mcp-antigravity",
-                tools=["read_file", "edit_file", "agy_cli_exec", "lint_workspace"]
+                bridge_instance=self.bridges["antigravity"],
+                tools=["read_file", "edit_file", "agy_cli_exec"]
             ),
             "mcp-claude-code": McpServerInfo(
                 "mcp-claude-code",
-                tools=["worktree_create", "worktree_exec", "run_test_suite"]
+                bridge_instance=self.bridges["claude_code"],
+                tools=["worktree_create", "worktree_exec"]
             ),
             "mcp-academic-split": McpServerInfo(
                 "mcp-academic-split",
-                tools=["fetch_canvas_rubric", "download_course_pdf", "dual_dispatch_synthesis"]
+                bridge_instance=self.bridges["academic_split"],
+                tools=["fetch_canvas_rubric", "dual_dispatch_synthesis"]
             ),
             "mcp-smart-home": McpServerInfo(
                 "mcp-smart-home",
-                tools=["set_lighting", "toggle_plug", "trigger_scene", "get_climate"]
+                bridge_instance=self.bridges["smart_home"],
+                tools=["set_lighting", "trigger_scene"]
             ),
             "mcp-siri-bridge": McpServerInfo(
                 "mcp-siri-bridge",
-                tools=["send_push_notification", "set_ios_alarm", "toggle_ios_focus"]
+                bridge_instance=self.bridges["siri_bridge"],
+                tools=["send_push_notification", "set_ios_alarm"]
             ),
             "mcp-devtools": McpServerInfo(
                 "mcp-devtools",
-                tools=["git_status", "git_commit", "github_create_pr", "docker_list_ports"]
+                bridge_instance=self.bridges["devtools"],
+                tools=["git_status", "list_ports", "github_create_pr"]
             ),
             "mcp-workspace": McpServerInfo(
                 "mcp-workspace",
-                tools=["read_gdrive_doc", "create_gdoc", "list_calendar_events", "sync_tempo"]
+                bridge_instance=self.bridges["workspace"],
+                tools=["create_gdoc", "list_calendar_events", "sync_tempo"]
             ),
             "mcp-creative-media": McpServerInfo(
                 "mcp-creative-media",
+                bridge_instance=self.bridges["creative_media"],
                 tools=["davinci_render_status", "spotify_control", "switch_audio_device"]
             ),
         }
@@ -70,8 +109,16 @@ class McpClientPool:
         if tool_name not in server.tools:
             return {"success": False, "error": f"Tool '{tool_name}' not exposed by '{server_name}'."}
 
-        # Simulated high-speed local RPC execution (<25ms)
-        await asyncio.sleep(0.015)
+        # Dispatch call to actual bridge method if available
+        if server.bridge_instance and hasattr(server.bridge_instance, tool_name):
+            method = getattr(server.bridge_instance, tool_name)
+            try:
+                res = method(**arguments)
+                return {"success": True, "server": server_name, "tool": tool_name, "result": res}
+            except Exception as e:
+                return {"success": False, "error": str(e)}
+
+        await asyncio.sleep(0.01)
         return {
             "success": True,
             "server": server_name,
