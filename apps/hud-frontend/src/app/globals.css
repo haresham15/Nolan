@@ -1,0 +1,37 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --canvas-bg: oklch(0.12 0.014 235);
+    --panel-bg: oklch(0.16 0.018 235);
+    --text-primary: oklch(0.97 0.005 235);
+    --text-secondary: oklch(0.72 0.015 235);
+    --text-muted: oklch(0.50 0.020 235);
+  }
+
+  body {
+    background-color: var(--canvas-bg);
+    color: var(--text-primary);
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    overflow-x: hidden;
+    user-select: none;
+  }
+}
+
+/* Custom scrollbar for tactical HUD */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: oklch(0.14 0.015 235);
+}
+::-webkit-scrollbar-thumb {
+  background: oklch(0.28 0.022 235);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: oklch(0.40 0.13 235);
+}

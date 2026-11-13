@@ -1,0 +1,287 @@
+import { create } from "zustand";
+
+export interface ChatMessage {
+  id: string;
+  sender: "USER" | "JARVIS" | "SUBAGENT";
+  text: string;
+  modelBadge?: string;
+  timestamp: string;
+  nodeId?: string;
+}
+
+export interface DagNodeState {
+  node_id: string;
+  title: string;
+  model_target: string;
+  status: "QUEUED" | "RUNNING" | "PAUSED_AT_GATE" | "COMPLETED" | "FAILED";
+  permission_tier: number;
+  output_result?: string;
+  latency_ms?: number;
+}
+
+export interface DagState {
+  dag_id: string;
+  prompt: string;
+  status: string;
+  nodes: DagNodeState[];
+  execution_time_ms?: number;
+}
+
+export interface PermissionGate {
+  gate_id: string;
+  dag_id: string;
+  tier: number;
+  mcp_server: string;
+  tool_name: string;
+  payload_preview: Record<string, any>;
+  explanation: string;
+  created_at: string;
+}
+
+export interface LightingData {
+  entity_id: string;
+  name: string;
+  is_on: boolean;
+  brightness_pct: number;
+  kelvin: number;
+  rgb_hex: string;
+}
+
+export interface ModelMetric {
+  name: string;
+  role: string;
+  latency_ms: number;
+  tokens_used: number;
+  status: "ONLINE" | "BUSY" | "STANDBY";
+}
+
+interface JarvisHudState {
+  wsConnected: boolean;
+  spotlightOpen: boolean;
+  voiceState: "idle" | "listening" | "thinking" | "speaking" | "interrupted";
+  messages: ChatMessage[];
+  currentDag: DagState | null;
+  pendingGates: PermissionGate[];
+  lighting: LightingData;
+  modelMetrics: Record<string, ModelMetric>;
+  activeProtocol: string | null;
+
+  // Actions
+  setSpotlightOpen: (open: boolean) => void;
+  setVoiceState: (state: "idle" | "listening" | "thinking" | "speaking" | "interrupted") => void;
+  addMessage: (msg: ChatMessage) => void;
+  updateDag: (dag: DagState) => void;
+  updateDagNode: (node: DagNodeState) => void;
+  setPendingGates: (gates: PermissionGate[]) => void;
+  resolveGate: (gateId: string, resolution: "APPROVED" | "DENIED", passkey?: string) => Promise<void>;
+  updateLighting: (data: Partial<LightingData>) => Promise<void>;
+  sendCommand: (prompt: string, inputMode?: "TEXT" | "VOICE") => Promise<void>;
+  triggerProtocol: (protocolId: string) => Promise<void>;
+  initWebSocket: () => void;
+}
+
+const API_BASE = "http://127.0.0.1:8420";
+const WS_URL = "ws://127.0.0.1:8420/ws/hud";
+
+export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
+  wsConnected: false,
+  spotlightOpen: false,
+  voiceState: "idle",
+  messages: [
+    {
+      id: "init-1",
+      sender: "JARVIS",
+      text: "Online and ready, sir. All neural subsystems, MCP client pools, and local telemetry bridges are reporting nominal.",
+      timestamp: new Date().toLocaleTimeString(),
+    },
+  ],
+  currentDag: null,
+  pendingGates: [],
+  lighting: {
+    entity_id: "light.desk_lightbar",
+    name: "Desk Arc Lightbar",
+    is_on: true,
+    brightness_pct: 85,
+    kelvin: 5000,
+    rgb_hex: "#38bdf8",
+  },
+  modelMetrics: {
+    HYDROGEN: { name: "Hydrogen", role: "Tier-0 Router", latency_ms: 4.5, tokens_used: 0, status: "ONLINE" },
+    ARGON: { name: "Gemini 4 Argon", role: "Master Architect", latency_ms: 115, tokens_used: 1250, status: "ONLINE" },
+    CLAUDE: { name: "Claude (Sonnet/Opus)", role: "Software Engineer", latency_ms: 280, tokens_used: 3400, status: "ONLINE" },
+    AGY_FLASH: { name: "Gemini Flash (agy)", role: "Micro-Coding / Polish", latency_ms: 65, tokens_used: 890, status: "ONLINE" },
+    GEMINI_PRO: { name: "Gemini Pro", role: "Academic Grounding", latency_ms: 190, tokens_used: 2100, status: "STANDBY" },
+    CHATGPT: { name: "ChatGPT", role: "Academic Synthesis", latency_ms: 240, tokens_used: 1800, status: "STANDBY" },
+  },
+  activeProtocol: null,
+
+  setSpotlightOpen: (open) => set({ spotlightOpen: open }),
+  setVoiceState: (state) => set({ voiceState: state }),
+
+  addMessage: (msg) =>
+    set((state) => ({ messages: [...state.messages, msg] })),
+
+  updateDag: (dag) => set({ currentDag: dag }),
+
+  updateDagNode: (node) =>
+    set((state) => {
+      if (!state.currentDag) return {};
+      const updatedNodes = state.currentDag.nodes.map((n) =>
+        n.node_id === node.node_id ? { ...n, ...node } : n
+      );
+      return { currentDag: { ...state.currentDag, nodes: updatedNodes } };
+    }),
+
+  setPendingGates: (gates) => set({ pendingGates: gates }),
+
+  sendCommand: async (prompt, inputMode = "TEXT") => {
+    const userMsg: ChatMessage = {
+      id: String(Date.now()),
+      sender: "USER",
+      text: prompt,
+      timestamp: new Date().toLocaleTimeString(),
+    };
+    get().addMessage(userMsg);
+    set({ voiceState: "thinking" });
+
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/command`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt, input_mode: inputMode }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        set({ voiceState: "speaking" });
+        if (data.voice_response) {
+          get().addMessage({
+            id: String(Date.now() + 1),
+            sender: "JARVIS",
+            text: data.voice_response,
+            timestamp: new Date().toLocaleTimeString(),
+          });
+        }
+        if (data.dag) {
+          get().updateDag(data.dag);
+        }
+        setTimeout(() => set({ voiceState: "idle" }), 2500);
+      }
+    } catch (err) {
+      console.error("Failed to send command to daemon:", err);
+      set({ voiceState: "idle" });
+    }
+  },
+
+  resolveGate: async (gateId, resolution, passkey) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/permissions/${gateId}/resolve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          gate_id: gateId,
+          resolution,
+          resolved_by: "UI_CLICK",
+          passkey,
+        }),
+      });
+      if (res.ok) {
+        set((state) => ({
+          pendingGates: state.pendingGates.filter((g) => g.gate_id !== gateId),
+        }));
+      }
+    } catch (err) {
+      console.error("Failed to resolve gate:", err);
+    }
+  },
+
+  updateLighting: async (data) => {
+    const nextLighting = { ...get().lighting, ...data };
+    set({ lighting: nextLighting });
+    try {
+      await fetch(`${API_BASE}/api/v1/telemetry/iot/lighting`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(nextLighting),
+      });
+    } catch (err) {
+      console.error("Failed to update lighting:", err);
+    }
+  },
+
+  triggerProtocol: async (protocolId) => {
+    set({ activeProtocol: protocolId });
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/protocols/${protocolId}/trigger`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.speech_summary) {
+          get().addMessage({
+            id: String(Date.now()),
+            sender: "JARVIS",
+            text: data.speech_summary,
+            timestamp: new Date().toLocaleTimeString(),
+          });
+        }
+      }
+    } catch (err) {
+      console.error("Failed to trigger protocol:", err);
+    }
+  },
+
+  initWebSocket: () => {
+    let ws: WebSocket | null = null;
+    const connect = () => {
+      try {
+        ws = new WebSocket(WS_URL);
+        ws.onopen = () => {
+          set({ wsConnected: true });
+        };
+        ws.onmessage = (event) => {
+          try {
+            const data = JSON.parse(event.data);
+            const { event_type, payload } = data;
+            if (event_type === "handshake.ready") {
+              if (payload.lighting) set({ lighting: payload.lighting });
+              if (payload.pending_gates) set({ pendingGates: payload.pending_gates });
+            } else if (event_type === "hydrogen.dag.initialized") {
+              get().updateDag(payload);
+            } else if (event_type === "hydrogen.dag.node_update") {
+              get().updateDagNode(payload);
+            } else if (event_type === "permission.gate.pending") {
+              set((state) => ({
+                pendingGates: [...state.pendingGates, payload],
+              }));
+            } else if (event_type === "agent.token.delta") {
+              get().addMessage({
+                id: String(Date.now()),
+                sender: "SUBAGENT",
+                text: payload.content,
+                modelBadge: payload.model,
+                timestamp: new Date().toLocaleTimeString(),
+                nodeId: payload.node_id,
+              });
+            } else if (event_type === "iot.telemetry.update") {
+              if (payload.lighting) set({ lighting: payload.lighting });
+            }
+          } catch (e) {
+            console.error("WS message parse error:", e);
+          }
+        };
+        ws.onclose = () => {
+          set({ wsConnected: false });
+          setTimeout(connect, 3000);
+        };
+        ws.onerror = () => {
+          ws?.close();
+        };
+      } catch (e) {
+        setTimeout(connect, 3000);
+      }
+    };
+    connect();
+  },
+}));

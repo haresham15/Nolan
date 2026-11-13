@@ -1,0 +1,32 @@
+{
+  "name": "jarvis-core",
+  "version": "1.0.0",
+  "description": "Project J.A.R.V.I.S. — Personal Desktop AI Orchestrator, Smart Home Hub & Multi-Agent Delegation Engine",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=apps/hud-frontend",
+    "build": "npm run build --workspace=apps/hud-frontend",
+    "lint": "npm run lint --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "daemon:dev": "python -m uvicorn services.orchestrator_daemon.main:app --host 127.0.0.1 --port 8420 --reload",
+    "daemon:test": "python -m pytest services/orchestrator-daemon/tests packages/hydrogen-router/tests"
+  },
+  "keywords": [
+    "jarvis",
+    "multi-agent",
+    "tauri",
+    "nextjs",
+    "fastapi",
+    "antigravity",
+    "claude",
+    "argon",
+    "mcp"
+  ],
+  "author": "Antigravity Solutions Architect",
+  "license": "UNLICENSED"
+}

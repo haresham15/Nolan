@@ -1,0 +1,8 @@
+{
+  "name": "@jarvis/contracts",
+  "version": "1.0.0",
+  "description": "Shared TypeScript contracts for J.A.R.V.I.S.",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "private": true
+}

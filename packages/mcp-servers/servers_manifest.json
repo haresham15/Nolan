@@ -1,0 +1,166 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "version": "1.0.0",
+  "mcp_version": "2024-11-05",
+  "servers": {
+    "mcp-antigravity": {
+      "transport": "stdio",
+      "command": "agy",
+      "args": ["mcp", "serve"],
+      "description": "Google Antigravity IDE (agy CLI v1.2.11+) workspace & Gemini Flash runner",
+      "tools": [
+        {
+          "name": "read_file",
+          "description": "Reads buffer contents from active Antigravity workspace",
+          "parameters": { "path": { "type": "string" } }
+        },
+        {
+          "name": "edit_file",
+          "description": "Applies targeted Gemini Flash micro-edit to workspace file",
+          "parameters": { "path": { "type": "string" }, "target": { "type": "string" }, "replacement": { "type": "string" } }
+        },
+        {
+          "name": "agy_cli_exec",
+          "description": "Executes agy CLI command within workspace context",
+          "parameters": { "args": { "type": "array", "items": { "type": "string" } } }
+        }
+      ]
+    },
+    "mcp-claude-code": {
+      "transport": "stdio",
+      "command": "claude",
+      "args": ["mcp", "serve"],
+      "description": "Anthropic Claude programmatic coding & git worktree runner",
+      "tools": [
+        {
+          "name": "worktree_create",
+          "description": "Creates an isolated git worktree for heavy software generation",
+          "parameters": { "branch_name": { "type": "string" } }
+        },
+        {
+          "name": "worktree_exec",
+          "description": "Runs multi-file code generation and test execution inside worktree",
+          "parameters": { "prompt": { "type": "string" }, "spec": { "type": "string" } }
+        }
+      ]
+    },
+    "mcp-academic-split": {
+      "transport": "stdio",
+      "command": "python",
+      "args": ["-m", "mcp_academic_split"],
+      "description": "Canvas LMS REST client + dual Gemini Pro & ChatGPT academic synthesis engine",
+      "tools": [
+        {
+          "name": "fetch_canvas_rubric",
+          "description": "Fetches assignment prompt, due dates, and grading rubric from Canvas LMS",
+          "parameters": { "course_id": { "type": "string" }, "assignment_id": { "type": "string" } }
+        },
+        {
+          "name": "dual_dispatch_synthesis",
+          "description": "Dispatches prompt across Gemini Pro and ChatGPT and performs cross-verification",
+          "parameters": { "prompt": { "type": "string" }, "readings_b64": { "type": "string" } }
+        }
+      ]
+    },
+    "mcp-smart-home": {
+      "transport": "stdio",
+      "command": "python",
+      "args": ["-m", "mcp_smart_home"],
+      "description": "Home Assistant WebSocket/REST bridge, Matter hub, and Hue/Govee/WLED LAN controllers",
+      "tools": [
+        {
+          "name": "set_lighting",
+          "description": "Sets brightness (0-100), Kelvin (2000-6500), RGB hex, and transition speed",
+          "parameters": {
+            "entity_id": { "type": "string" },
+            "is_on": { "type": "boolean" },
+            "brightness_pct": { "type": "integer" },
+            "kelvin": { "type": "integer" },
+            "rgb_hex": { "type": "string" }
+          }
+        },
+        {
+          "name": "trigger_scene",
+          "description": "Activates preset smart-home scenes (DEEP_CODE, CINEMA, SLEEP)",
+          "parameters": { "scene_name": { "type": "string" } }
+        }
+      ]
+    },
+    "mcp-siri-bridge": {
+      "transport": "http-sse",
+      "endpoint": "http://127.0.0.1:8420/api/v1/siri/webhook",
+      "description": "Tailscale HTTPS webhook receiver + Pushcut/APNs iOS notification & Shortcut trigger",
+      "tools": [
+        {
+          "name": "send_push_notification",
+          "description": "Dispatches actionable push card or alert to iPhone via Pushcut/APNs",
+          "parameters": { "title": { "type": "string" }, "body": { "type": "string" }, "url": { "type": "string" } }
+        },
+        {
+          "name": "set_ios_alarm",
+          "description": "Sets wake alarm on iPhone via iOS Shortcuts bridge",
+          "parameters": { "time_str": { "type": "string" } }
+        }
+      ]
+    },
+    "mcp-devtools": {
+      "transport": "stdio",
+      "command": "python",
+      "args": ["-m", "mcp_devtools"],
+      "description": "Git, GitHub, Docker, AWS CLI, Vercel, and localhost port/process manager",
+      "tools": [
+        {
+          "name": "git_status",
+          "description": "Returns current repository status and uncommitted changes",
+          "parameters": { "repo_path": { "type": "string" } }
+        },
+        {
+          "name": "github_create_pr",
+          "description": "Creates pull request with conventional title and markdown summary",
+          "parameters": { "title": { "type": "string" }, "body": { "type": "string" }, "base": { "type": "string" } }
+        }
+      ]
+    },
+    "mcp-workspace": {
+      "transport": "stdio",
+      "command": "python",
+      "args": ["-m", "mcp_workspace"],
+      "description": "Google Drive, Docs, Sheets, Gmail, Calendar, and Tempo task sync",
+      "tools": [
+        {
+          "name": "create_gdoc",
+          "description": "Creates formatted Google Doc draft in Drive",
+          "parameters": { "title": { "type": "string" }, "content_markdown": { "type": "string" } }
+        },
+        {
+          "name": "list_calendar_events",
+          "description": "Retrieves schedule, classes, and meetings for specified day range",
+          "parameters": { "day": { "type": "string" } }
+        }
+      ]
+    },
+    "mcp-creative-media": {
+      "transport": "stdio",
+      "command": "python",
+      "args": ["-m", "mcp_creative_media"],
+      "description": "DaVinci Resolve 20 Python scripting hook, Spotify/Apple Music playback, and Windows audio switcher",
+      "tools": [
+        {
+          "name": "davinci_render_status",
+          "description": "Queries DaVinci Resolve render queue and timeline export percentage",
+          "parameters": {}
+        },
+        {
+          "name": "spotify_control",
+          "description": "Controls music playback with automatic audio ducking when J.A.R.V.I.S. speaks",
+          "parameters": { "action": { "type": "string", "enum": ["play", "pause", "next", "duck"] } }
+        },
+        {
+          "name": "switch_audio_device",
+          "description": "Routes system audio output between AirPods Pro, Studio Mic, and Desktop Speakers",
+          "parameters": { "target": { "type": "string", "enum": ["AIRPODS", "SPEAKERS"] } }
+        }
+      ]
+    }
+  }
+}

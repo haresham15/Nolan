@@ -1,0 +1,53 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+env/
+venv/
+ENV/
+
+# Rust / Cargo
+target/
+**/*.rs.bk
+Cargo.lock
+
+# Next.js & Builds
+.next/
+out/
+build/
+dist/
+
+# Tauri
+src-tauri/target/
+
+# Environment and Local Secrets
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+*.pem
+*.key
+
+# Database and Cache
+*.sqlite3
+*.db
+.redis/
+.vector_cache/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
