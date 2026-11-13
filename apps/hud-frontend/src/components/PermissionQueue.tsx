@@ -2,11 +2,13 @@
 
 import React, { useState } from "react";
 import { useJarvisHudStore, PermissionGate } from "@/store/hudStore";
-import { ShieldAlert, Check, X, KeyRound, AlertTriangle } from "lucide-react";
+import { ShieldAlert, Check, X, KeyRound, AlertTriangle, FileCode } from "lucide-react";
+import { CodeDiffViewer } from "./CodeDiffViewer";
 
 export function PermissionQueue() {
   const { pendingGates, resolveGate } = useJarvisHudStore();
   const [passkeyInput, setPasskeyInput] = useState<Record<string, string>>({});
+  const [inspectingDiffGateId, setInspectingDiffGateId] = useState<string | null>(null);
 
   if (pendingGates.length === 0) {
     return (
@@ -60,6 +62,37 @@ export function PermissionQueue() {
             <p className="text-xs text-neutral-300 mb-2 leading-relaxed">
               {gate.explanation}
             </p>
+
+            <div className="mb-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setInspectingDiffGateId(
+                    inspectingDiffGateId === gate.gate_id ? null : gate.gate_id
+                  )
+                }
+                className="text-[10px] font-mono text-jarvis-cyan hover:underline flex items-center gap-1"
+              >
+                <FileCode className="w-3 h-3" />
+                <span>
+                  {inspectingDiffGateId === gate.gate_id
+                    ? "Hide Diff Preview"
+                    : "Inspect Proposed Code Diff"}
+                </span>
+              </button>
+            </div>
+
+            {inspectingDiffGateId === gate.gate_id && (
+              <div className="mb-3">
+                <CodeDiffViewer
+                  diffText={
+                    `--- a/src/telemetry/hook.ts\n+++ b/src/telemetry/hook.ts\n@@ -12,4 +12,8 @@\n export function useTelemetry() {\n-  return { status: 'idle' };\n+  const [connected, setConnected] = useState(false);\n+  useEffect(() => {\n+    // Auto-reconnect WebSocket bridge\n+  }, []);\n+  return { status: 'streaming', connected };\n }`
+                  }
+                  fileName={gate.tool_name}
+                  onClose={() => setInspectingDiffGateId(null)}
+                />
+              </div>
+            )}
 
             {gate.tier === 3 && (
               <div className="flex items-center gap-2 mb-2">

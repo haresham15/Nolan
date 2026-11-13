@@ -68,33 +68,44 @@ export function DagVisualizer() {
 
       <div className="space-y-2">
         {currentDag.nodes.map((node, idx) => (
-          <div
-            key={node.node_id}
-            className={`p-3 rounded-lg border transition-all ${
-              node.status === "RUNNING"
-                ? "bg-jarvis-cyan/5 border-jarvis-cyan/50 shadow-[0_0_12px_rgba(56,189,248,0.15)]"
-                : node.status === "PAUSED_AT_GATE"
-                ? "bg-amber-500/10 border-amber-500/40"
-                : "bg-jarvis-card/70 border-jarvis-border/50"
-            }`}
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-xs font-semibold text-neutral-200">
-                  {node.title}
-                </span>
-                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-jarvis-surface text-jarvis-cyan border border-jarvis-border">
-                  [{node.model_target}]
-                </span>
-              </div>
-              {getStatusBadge(node.status)}
-            </div>
-
-            {node.output_result && (
-              <div className="mt-2 p-2 rounded bg-jarvis-canvas/80 text-[11px] font-mono text-neutral-300 border border-jarvis-border/40 max-h-20 overflow-y-auto">
-                {node.output_result}
-              </div>
+          <div key={node.node_id} className="relative">
+            {/* Visual connector line between sequential DAG nodes */}
+            {idx > 0 && (
+              <div className="absolute -top-2 left-6 w-0.5 h-2 bg-jarvis-border z-0" />
             )}
+
+            <div
+              className={`p-3 rounded-lg border transition-all z-10 relative ${
+                node.status === "RUNNING"
+                  ? "bg-jarvis-cyan/10 border-jarvis-cyan/60 shadow-[0_0_15px_rgba(56,189,248,0.2)]"
+                  : node.status === "PAUSED_AT_GATE"
+                  ? "bg-amber-500/10 border-amber-500/50 shadow-[0_0_12px_rgba(245,158,11,0.15)]"
+                  : node.status === "COMPLETED"
+                  ? "bg-jarvis-card/90 border-emerald-500/30"
+                  : "bg-jarvis-card/60 border-jarvis-border/40"
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-full bg-jarvis-surface border border-jarvis-border text-[10px] font-mono flex items-center justify-center text-neutral-400">
+                    {idx + 1}
+                  </span>
+                  <span className="font-mono text-xs font-semibold text-neutral-100">
+                    {node.title}
+                  </span>
+                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-jarvis-surface text-jarvis-cyan border border-jarvis-border">
+                    {node.model_target}
+                  </span>
+                </div>
+                {getStatusBadge(node.status)}
+              </div>
+
+              {node.output_result && (
+                <div className="mt-2.5 p-2 rounded bg-jarvis-canvas/90 text-[11px] font-mono text-neutral-300 border border-jarvis-border/60 max-h-24 overflow-y-auto whitespace-pre-wrap leading-relaxed">
+                  {node.output_result}
+                </div>
+              )}
+            </div>
           </div>
         ))}
       </div>

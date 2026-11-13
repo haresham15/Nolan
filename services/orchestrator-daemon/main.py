@@ -44,7 +44,9 @@ from database.db import db
 from agents.agent_matrix import dispatcher
 from protocols.protocol_engine import protocol_engine
 from mcp.client_pool import mcp_pool
-from integrations import glazewm, screen_capture
+from integrations import glazewm, screen_capture, git_engine
+from telemetry.hardware import hardware_monitor
+from hydrogen_router.ast_slicer import ast_slicer
 
 app = FastAPI(
     title="Project J.A.R.V.I.S. Local Daemon",
@@ -334,3 +336,38 @@ async def capture_screen_context():
 async def trigger_glazewm_tiling():
     """Tiles Antigravity IDE (65%) and J.A.R.V.I.S. HUD (35%)."""
     return glazewm.tile_deep_engineering_split()
+
+
+@app.get("/api/v1/telemetry/hardware")
+async def get_hardware_telemetry():
+    """Returns live Windows 11 CPU, RAM, Disk, and Battery diagnostics."""
+    return hardware_monitor.get_system_summary()
+
+
+@app.get("/api/v1/git/diff")
+async def get_working_tree_diff():
+    """Returns unified git diff and stats for active workspace."""
+    return git_engine.get_diff()
+
+
+@app.get("/api/v1/git/commits")
+async def get_recent_git_commits(limit: int = 5):
+    """Returns recent commit log."""
+    return git_engine.get_recent_commits(limit=limit)
+
+
+@app.post("/api/v1/git/revert")
+async def revert_working_tree():
+    """Reverts modified uncommitted files."""
+    return git_engine.revert_working_tree()
+
+
+@app.post("/api/v1/context/slice")
+async def slice_code_context(payload: Dict[str, Any]):
+    """Compresses Python or TypeScript code using AST slicing."""
+    code = payload.get("code", "")
+    lang = payload.get("language", "python")
+    symbols = payload.get("target_symbols")
+    if lang == "python":
+        return ast_slicer.slice_python(code, target_symbols=symbols)
+    return ast_slicer.slice_typescript(code, target_symbols=symbols)
