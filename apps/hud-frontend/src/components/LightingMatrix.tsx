@@ -1,11 +1,12 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import { useJarvisHudStore } from "@/store/hudStore";
-import { Lightbulb, Sun, Thermometer, Sparkles, Power } from "lucide-react";
+import { Lightbulb, Sun, Thermometer, Palette, Power, Sparkles } from "lucide-react";
 
 export function LightingMatrix() {
   const { lighting, updateLighting } = useJarvisHudStore();
+  const [customHex, setCustomHex] = useState(lighting.rgb_hex || "#38bdf8");
 
   const handleToggle = () => {
     updateLighting({ is_on: !lighting.is_on });
@@ -19,7 +20,13 @@ export function LightingMatrix() {
     updateLighting({ kelvin: parseInt(e.target.value, 10) });
   };
 
+  const handleHexChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setCustomHex(e.target.value);
+    updateLighting({ rgb_hex: e.target.value });
+  };
+
   const setScene = (brightness: number, kelvin: number, hex: string) => {
+    setCustomHex(hex);
     updateLighting({
       is_on: true,
       brightness_pct: brightness,
@@ -34,7 +41,7 @@ export function LightingMatrix() {
         <div className="flex items-center gap-2">
           <Lightbulb className="w-4 h-4 text-jarvis-gold" />
           <span className="font-mono text-xs uppercase tracking-wider text-neutral-300">
-            Smart Home Lighting Matrix
+            Smart Home Lighting Studio
           </span>
         </div>
         <button
@@ -69,7 +76,7 @@ export function LightingMatrix() {
           />
         </div>
 
-        {/* Kelvin Color Temp Slider */}
+        {/* Kelvin Color Temp Slider with visible warm-to-cool visual track */}
         <div className="space-y-1.5">
           <div className="flex justify-between text-xs font-mono text-neutral-300">
             <span className="flex items-center gap-1.5 text-neutral-400">
@@ -84,8 +91,24 @@ export function LightingMatrix() {
             step="100"
             value={lighting.kelvin}
             onChange={handleKelvinChange}
-            className="w-full accent-amber-400 bg-jarvis-card h-1.5 rounded-lg appearance-none cursor-pointer"
+            className="w-full accent-amber-400 bg-gradient-to-r from-amber-600 via-amber-200 to-sky-300 h-1.5 rounded-lg appearance-none cursor-pointer"
           />
+        </div>
+
+        {/* Custom Hex Color Picker */}
+        <div className="flex items-center justify-between p-2 rounded bg-jarvis-card/80 border border-jarvis-border text-xs font-mono">
+          <span className="flex items-center gap-1.5 text-neutral-400">
+            <Palette className="w-3.5 h-3.5" style={{ color: customHex }} /> RGB Accent Hex
+          </span>
+          <div className="flex items-center gap-2">
+            <input
+              type="color"
+              value={customHex}
+              onChange={handleHexChange}
+              className="w-6 h-6 rounded border border-jarvis-border bg-transparent cursor-pointer"
+            />
+            <span className="text-neutral-200 uppercase font-semibold">{customHex}</span>
+          </div>
         </div>
 
         {/* Scene Presets */}
