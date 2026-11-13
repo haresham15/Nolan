@@ -1,14 +1,23 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { useJarvisHudStore } from "@/store/hudStore";
-import { Mic, Activity, Volume2, AlertOctagon } from "lucide-react";
+import { Mic, Activity, Volume2, AlertOctagon, Radio } from "lucide-react";
 
 export function AcousticVoiceBar() {
   const { voiceState, setVoiceState } = useJarvisHudStore();
   const [waveHeights, setWaveHeights] = useState<number[]>(Array(36).fill(12));
+  const [isLiveMicActive, setIsLiveMicActive] = useState(false);
 
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const animFrameRef = useRef<number | null>(null);
+
+  // Fallback synthetic animation when live mic is off
   useEffect(() => {
+    if (isLiveMicActive) return;
+
     const interval = setInterval(() => {
       setWaveHeights((prev) =>
         prev.map(() => {
@@ -23,7 +32,60 @@ export function AcousticVoiceBar() {
     }, 90);
 
     return () => clearInterval(interval);
-  }, [voiceState]);
+  }, [voiceState, isLiveMicActive]);
+
+  // Real Web Audio API Microphone Stream
+  const toggleLiveMic = async () => {
+    if (isLiveMicActive) {
+      // Stop live mic
+      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+      if (micStreamRef.current) {
+        micStreamRef.current.getTracks().forEach((t) => t.stop());
+      }
+      if (audioContextRef.current) {
+        audioContextRef.current.close();
+      }
+      setIsLiveMicActive(false);
+      setVoiceState("idle");
+    } else {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        micStreamRef.current = stream;
+        const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+        audioContextRef.current = audioCtx;
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 128;
+        analyserRef.current = analyser;
+
+        const source = audioCtx.createMediaStreamSource(stream);
+        source.connect(analyser);
+
+        setIsLiveMicActive(true);
+        setVoiceState("listening");
+
+        const bufferLength = analyser.frequencyBinCount;
+        const dataArray = new Uint8Array(bufferLength);
+
+        const updateBars = () => {
+          analyser.getByteFrequencyData(dataArray);
+          // Sample 36 frequency points
+          const step = Math.floor(bufferLength / 36) || 1;
+          const newHeights = [];
+          for (let i = 0; i < 36; i++) {
+            const val = dataArray[i * step] || 0;
+            // Map 0-255 to 4-38px
+            const height = Math.max(4, Math.min(38, (val / 255) * 38));
+            newHeights.push(height);
+          }
+          setWaveHeights(newHeights);
+          animFrameRef.current = requestAnimationFrame(updateBars);
+        };
+        updateBars();
+      } catch (err) {
+        console.error("Live mic capture denied or unavailable:", err);
+      }
+    }
+  };
 
   const stateColors = {
     idle: "bg-jarvis-cyan/30 border-jarvis-cyan/40",
@@ -34,8 +96,8 @@ export function AcousticVoiceBar() {
   };
 
   const statusLabels = {
-    idle: "STANDBY // 'HEY JARVIS' OR ALT+SPACE",
-    listening: "LISTENING // BUFFERING WASAPI LOOPBACK...",
+    idle: isLiveMicActive ? "LIVE MIC ACTIVE // LISTENING..." : "STANDBY // 'HEY JARVIS' OR ALT+SPACE",
+    listening: isLiveMicActive ? "REAL-TIME WASAPI AUDIO STREAM ACTIVE" : "BUFFERING WASAPI LOOPBACK...",
     thinking: "HYDROGEN TRIAGE // DECOMPOSING DAG...",
     speaking: "J.A.R.V.I.S. TTS SYNTHESIS ACTIVE",
     interrupted: "VAD BARGE-IN DETECTED // HALTING TTS",
@@ -44,7 +106,7 @@ export function AcousticVoiceBar() {
   return (
     <div className="w-full bg-jarvis-surface/90 border border-jarvis-border/70 rounded-xl px-4 py-3 flex items-center justify-between backdrop-blur-md">
       {/* State label & icon */}
-      <div className="flex items-center gap-3 w-72">
+      <div className="flex items-center gap-3 w-80">
         <div
           className={`w-7 h-7 rounded-lg flex items-center justify-center border transition-colors ${
             stateColors[voiceState]
@@ -60,7 +122,7 @@ export function AcousticVoiceBar() {
         </div>
         <div className="flex flex-col">
           <span className="font-mono text-[10px] text-neutral-400">ACOUSTIC SPECTROGRAM</span>
-          <span className="font-mono text-xs font-semibold tracking-wider text-jarvis-cyan">
+          <span className="font-mono text-xs font-semibold tracking-wider text-jarvis-cyan truncate max-w-[220px]">
             {statusLabels[voiceState]}
           </span>
         </div>
@@ -85,24 +147,28 @@ export function AcousticVoiceBar() {
         ))}
       </div>
 
-      {/* Manual Barge-In Trigger / Testing Controls */}
+      {/* Live Mic Toggle & Testing Controls */}
       <div className="flex items-center gap-2">
+        <button
+          onClick={toggleLiveMic}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-mono border transition-colors ${
+            isLiveMicActive
+              ? "bg-red-500/20 text-red-300 border-red-500/40 animate-pulse"
+              : "bg-jarvis-card hover:bg-jarvis-border text-neutral-200 border-jarvis-border"
+          }`}
+        >
+          <Radio className="w-3.5 h-3.5" />
+          <span>{isLiveMicActive ? "Stop Mic" : "Enable Live Mic"}</span>
+        </button>
+
         <button
           onClick={() =>
             setVoiceState(voiceState === "listening" ? "speaking" : "listening")
           }
-          className="px-2.5 py-1 rounded bg-jarvis-card hover:bg-jarvis-border text-[11px] font-mono text-neutral-300 border border-jarvis-border transition-colors"
+          className="px-2.5 py-1.5 rounded bg-jarvis-card hover:bg-jarvis-border text-[11px] font-mono text-neutral-300 border border-jarvis-border transition-colors"
         >
-          {voiceState === "listening" ? "Simulate Speak" : "Simulate Mic"}
+          {voiceState === "listening" ? "Speak" : "Simulate"}
         </button>
-        {voiceState === "speaking" && (
-          <button
-            onClick={() => setVoiceState("interrupted")}
-            className="px-2.5 py-1 rounded bg-jarvis-tier3/20 text-jarvis-tier3 border border-jarvis-tier3/40 text-[11px] font-mono hover:bg-jarvis-tier3/30 transition-colors"
-          >
-            Barge-In
-          </button>
-        )}
       </div>
     </div>
   );

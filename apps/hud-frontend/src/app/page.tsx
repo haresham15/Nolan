@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { useJarvisHudStore } from "@/store/hudStore";
 import { CommandStream } from "@/components/CommandStream";
 import { AcousticVoiceBar } from "@/components/AcousticVoiceBar";
@@ -15,14 +15,41 @@ import { MediaTelemetryDeck } from "@/components/MediaTelemetryDeck";
 import { MemoryVault } from "@/components/MemoryVault";
 import { SystemHealthMonitor } from "@/components/SystemHealthMonitor";
 import { SpotlightCommandBar } from "@/components/SpotlightCommandBar";
-import { Terminal, Shield, Zap, Search, Mic } from "lucide-react";
+import { Terminal, Shield, Zap, Search, Mic, LayoutGrid, Camera, AlertOctagon } from "lucide-react";
 
 export default function JarvisHudDashboard() {
-  const { wsConnected, initWebSocket, triggerProtocol, setSpotlightOpen } = useJarvisHudStore();
+  const { wsConnected, initWebSocket, triggerProtocol, setSpotlightOpen, sendCommand } = useJarvisHudStore();
+  const [screenOcrStatus, setScreenOcrStatus] = useState<string | null>(null);
 
   useEffect(() => {
     initWebSocket();
   }, [initWebSocket]);
+
+  const handleTileGlazeWm = async () => {
+    try {
+      await fetch("http://127.0.0.1:8420/api/v1/glazewm/tile", { method: "POST" });
+    } catch (e) {
+      console.error("GlazeWM IPC error:", e);
+    }
+  };
+
+  const handleCaptureScreen = async () => {
+    try {
+      const res = await fetch("http://127.0.0.1:8420/api/v1/context/screen", { method: "POST" });
+      if (res.ok) {
+        const data = await res.json();
+        setScreenOcrStatus("Screen Captured ✓");
+        sendCommand(`Inspect this screen error: ${data.ocr_text || "active window context"}`);
+        setTimeout(() => setScreenOcrStatus(null), 3000);
+      }
+    } catch (e) {
+      console.error("Screen capture error:", e);
+    }
+  };
+
+  const handleEmergencyAbort = async () => {
+    sendCommand("Jarvis, abort all active processes immediately.");
+  };
 
   return (
     <main className="min-h-screen flex flex-col bg-jarvis-canvas text-neutral-100 p-4 gap-4 select-none">
@@ -48,25 +75,37 @@ export default function JarvisHudDashboard() {
           </div>
         </div>
 
-        {/* Quick Protocol Triggers */}
+        {/* Quick Protocol & Desktop Layout Triggers */}
         <div className="hidden lg:flex items-center gap-2">
           <button
             onClick={() => triggerProtocol("PROTOCOL_02_DEEP_SPRINT")}
-            className="px-3 py-1.5 rounded-lg bg-jarvis-card hover:bg-jarvis-border border border-jarvis-border text-xs font-mono text-jarvis-cyan transition-colors"
+            className="px-2.5 py-1.5 rounded-lg bg-jarvis-card hover:bg-jarvis-border border border-jarvis-border text-xs font-mono text-jarvis-cyan transition-colors"
           >
             ⚡ Deep Sprint
           </button>
           <button
-            onClick={() => triggerProtocol("PROTOCOL_01_MORNING_BOOT")}
-            className="px-3 py-1.5 rounded-lg bg-jarvis-card hover:bg-jarvis-border border border-jarvis-border text-xs font-mono text-jarvis-gold transition-colors"
+            onClick={handleTileGlazeWm}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-jarvis-card hover:bg-jarvis-border border border-jarvis-border text-xs font-mono text-neutral-200 transition-colors"
+            title="Snap 65% Antigravity / 35% J.A.R.V.I.S. HUD via GlazeWM"
           >
-            ☀️ Boot Briefing
+            <LayoutGrid className="w-3.5 h-3.5 text-jarvis-cyan" />
+            <span>65/35 Tile</span>
           </button>
           <button
-            onClick={() => triggerProtocol("PROTOCOL_08_NIGHT_SHUTDOWN")}
-            className="px-3 py-1.5 rounded-lg bg-jarvis-card hover:bg-jarvis-border border border-jarvis-border text-xs font-mono text-amber-300 transition-colors"
+            onClick={handleCaptureScreen}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-jarvis-card hover:bg-jarvis-border border border-jarvis-border text-xs font-mono text-neutral-200 transition-colors"
+            title="Capture Active Window & Screen OCR"
           >
-            🌙 Night Protocol
+            <Camera className="w-3.5 h-3.5 text-jarvis-gold" />
+            <span>{screenOcrStatus || "Screen OCR"}</span>
+          </button>
+          <button
+            onClick={handleEmergencyAbort}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 text-xs font-mono transition-colors"
+            title="Emergency Abort All Sub-Agents"
+          >
+            <AlertOctagon className="w-3.5 h-3.5" />
+            <span>Abort</span>
           </button>
         </div>
 
