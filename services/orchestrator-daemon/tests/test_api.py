@@ -59,3 +59,30 @@ def test_get_iot_telemetry():
     data = res.json()
     assert "lighting" in data
     assert data["lighting"]["brightness_pct"] == 85
+
+
+def test_memories_crud_lifecycle():
+    # 1. List default seeded memories
+    res = client.get("/api/v1/memories")
+    assert res.status_code == 200
+    mems = res.json()
+    assert len(mems) >= 4
+
+    # 2. Add new memory
+    add_res = client.post("/api/v1/memories", json={
+        "namespace": "CODING",
+        "fact_text": "Always write automated tests before declaring complete.",
+        "confidence": 0.99
+    })
+    assert add_res.status_code == 200
+    mem_id = add_res.json()["id"]
+
+    # 3. Search memory
+    search_res = client.get("/api/v1/memories?query=automated")
+    assert search_res.status_code == 200
+    assert any(m["id"] == mem_id for m in search_res.json())
+
+    # 4. Delete memory
+    del_res = client.delete(f"/api/v1/memories/{mem_id}")
+    assert del_res.status_code == 200
+    assert del_res.json()["status"] == "DELETED"

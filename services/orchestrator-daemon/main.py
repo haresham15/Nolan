@@ -371,3 +371,30 @@ async def slice_code_context(payload: Dict[str, Any]):
     if lang == "python":
         return ast_slicer.slice_python(code, target_symbols=symbols)
     return ast_slicer.slice_typescript(code, target_symbols=symbols)
+
+
+@app.get("/api/v1/memories")
+async def list_memories(namespace: Optional[str] = None, query: Optional[str] = None):
+    """Lists long-term episodic memories with optional namespace or text search."""
+    return db.list_episodic_memories(namespace=namespace, query=query)
+
+
+@app.post("/api/v1/memories")
+async def add_memory(payload: Dict[str, Any]):
+    """Adds a persistent episodic fact or preference to long-term memory."""
+    namespace = payload.get("namespace", "PERSONAL")
+    fact = payload.get("fact_text", "")
+    confidence = payload.get("confidence", 1.0)
+    if not fact:
+        raise HTTPException(status_code=400, detail="fact_text is required.")
+    mem_id = db.add_episodic_memory(namespace, fact, confidence)
+    return {"success": True, "id": mem_id, "status": "STORED_IN_VAULT"}
+
+
+@app.delete("/api/v1/memories/{mem_id}")
+async def delete_memory(mem_id: str):
+    """Deletes an episodic memory record by ID."""
+    deleted = db.delete_episodic_memory(mem_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Memory record not found.")
+    return {"success": True, "id": mem_id, "status": "DELETED"}

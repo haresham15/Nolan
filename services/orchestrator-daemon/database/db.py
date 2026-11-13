@@ -27,6 +27,20 @@ class LocalDatabase:
             if SCHEMA_PATH.exists():
                 with open(SCHEMA_PATH, "r", encoding="utf-8") as f:
                     conn.executescript(f.read())
+            # Seed default episodic memories if empty
+            count = conn.execute("SELECT count(*) as cnt FROM episodic_memories").fetchone()["cnt"]
+            if count == 0:
+                defaults = [
+                    ("CODING", "User prefers Next.js 15 App Router with Zustand over Redux.", 0.98),
+                    ("SMART_HOME", "Desk bias lighting strictly set to 6500K during DaVinci color grading sessions.", 0.95),
+                    ("SCHOOL", "CSE 3461 professor requires IEEE citation style on all networking labs.", 0.99),
+                    ("PERSONAL", "Prefers composed, articulate British wit with situational brevity.", 1.0),
+                ]
+                for ns, fact, conf in defaults:
+                    conn.execute(
+                        "INSERT INTO episodic_memories (id, namespace, fact_text, confidence_score) VALUES (?, ?, ?, ?)",
+                        (str(uuid.uuid4()), ns, fact, conf)
+                    )
             conn.commit()
 
     def record_message(self, session_id: str, sender: str, input_mode: str, text: str, attachments: Optional[List[str]] = None) -> str:
@@ -78,19 +92,50 @@ class LocalDatabase:
             )
             conn.commit()
 
-    def get_all_iot_entities(self) -> List[Dict[str, Any]]:
+    def add_episodic_memory(self, namespace: str, fact_text: str, confidence: float = 1.0) -> str:
+        mem_id = str(uuid.uuid4())
         with self._get_connection() as conn:
-            rows = conn.execute("SELECT * FROM iot_entity_cache").fetchall()
+            conn.execute(
+                """
+                INSERT INTO episodic_memories (id, namespace, fact_text, confidence_score)
+                VALUES (?, ?, ?, ?)
+                """,
+                (mem_id, namespace.upper(), fact_text, confidence)
+            )
+            conn.commit()
+        return mem_id
+
+    def list_episodic_memories(self, namespace: Optional[str] = None, query: Optional[str] = None) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            sql = "SELECT * FROM episodic_memories"
+            params = []
+            conditions = []
+            if namespace and namespace != "ALL":
+                conditions.append("namespace = ?")
+                params.append(namespace.upper())
+            if query:
+                conditions.append("fact_text LIKE ?")
+                params.append(f"%{query}%")
+            if conditions:
+                sql += " WHERE " + " AND ".join(conditions)
+            sql += " ORDER BY updated_at DESC"
+            rows = conn.execute(sql, params).fetchall()
             return [
                 {
-                    "entity_id": r["entity_id"],
-                    "domain": r["domain"],
-                    "friendly_name": r["friendly_name"],
-                    "state": json.loads(r["state_json"]),
-                    "last_synced_at": r["last_synced_at"],
+                    "id": r["id"],
+                    "namespace": r["namespace"],
+                    "fact_text": r["fact_text"],
+                    "confidence_score": r["confidence_score"],
+                    "updated_at": r["updated_at"],
                 }
                 for r in rows
             ]
+
+    def delete_episodic_memory(self, mem_id: str) -> bool:
+        with self._get_connection() as conn:
+            cur = conn.execute("DELETE FROM episodic_memories WHERE id = ?", (mem_id,))
+            conn.commit()
+            return cur.rowcount > 0
 
 
 db = LocalDatabase()
