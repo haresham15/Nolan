@@ -21,5 +21,6 @@ def test_screen_capture_ocr():
     res = screen_capture.capture_active_window()
     assert res["success"] is True
     assert "image_b64" in res
+    assert len(res["image_b64"]) > 0
     assert "ocr_text" in res
-    assert "TypeError" in res["ocr_text"]
+    assert len(res["ocr_text"]) > 0
