@@ -61,38 +61,41 @@
 ## Monorepo Layout
 
 - `apps/desktop-shell`: Native Tauri v2 (Rust) system-tray resident desktop shell with global hotkey hooks (`Alt + Space`, `Win + J`), Windows Graphics Capture API, and WASAPI loopback.
-- `apps/hud-frontend`: Next.js 15 App Router + React 19 + Tailwind CSS tactical HUD command deck with 12 real-time modules, Zustand state management, and Monaco diff viewer.
-- `services/orchestrator-daemon`: Python 3.12+ FastAPI backend running locally on port `8420` with LangGraph agent coordination, 4-tier permission enforcement, and WebSocket real-time events.
+- `apps/hud-frontend`: Next.js 15 App Router + React 19 + Tailwind CSS tactical HUD command deck with 12 real-time modules, Zustand state management, Monaco diff viewer, and Antigravity-style organization sidebar.
+- `services/orchestrator-daemon`: Python 3.12+ FastAPI backend running locally on port `8420` with LangGraph agent coordination, 4-tier permission enforcement, WebSocket real-time events, and workspace file indexing.
 - `packages/contracts`: Shared Pydantic schemas and TypeScript interfaces for deterministic contracts across frontend and daemon.
 - `packages/hydrogen-router`: Tier-0 intent classifier, semantic cache, DAG task planner, and token compression ledger.
-- `packages/voice-pipeline`: OpenWakeWord, Silero VAD v5, Faster-Whisper STT, ElevenLabs Flash v2.5 / Kokoro-82M TTS fallback.
-- `packages/mcp-servers`: Standard Model Context Protocol servers for Antigravity IDE, Claude worktrees, Home Assistant, Canvas LMS, and iOS Siri bridge.
+- `packages/voice-pipeline`: Wispr Flow speech auto-editing & context-aware dictation, OpenWakeWord, Silero VAD v5, Faster-Whisper STT, ElevenLabs Flash v2.5 / Kokoro-82M TTS fallback.
+- `packages/mcp-servers`: Standard Model Context Protocol servers for Antigravity IDE (`agy`), Claude worktrees, Home Assistant, Canvas LMS, and iOS Siri bridge.
 - `design/tokens.json`: Deterministic DTCG 3-tier design tokens with brand-tinted OKLCH colors, fluid typography, and spring motion physics.
+- `jarvis.ps1`: Windows 11 desktop CLI launcher and automation script managing daemon services, HUD deck, tests, and Windows DPAPI credential vault.
+
+---
+
+## Key Superpowers
+
+1. **Model-as-MCP Architecture**: Leverages local authenticated `agy` (Google Antigravity) and `claude` CLI sessions as native MCP servers—zero raw cloud API keys required in local configuration.
+2. **Wispr Flow Context-Aware Speech Auto-Editing**: Strips verbal filler words (`um`, `uh`, `like`), resolves spoken self-corrections in real time, and biases technical vocabulary based on the active foreground window.
+3. **Antigravity Workspace & Organization Sidebar**: 6-tab collapsible activity rail (`Ctrl+B`) organizing Workspace Files, Task Runs DAG history, Project Artifacts Vault, Canvas University Courses, and Smart Home Zones.
+4. **In-HUD Sandbox Code & Artifact Reader**: Syntax-highlighted in-HUD viewer with line numbers and 1-click actions: "Ask Argon to Explain", "agy Flash Edit", and clipboard export.
+5. **4-Tier Permission Guardrail Engine**: Tier-0 (Auto-exec), Tier-1 (Soft Revert / Undo), Tier-2 (Amber Approval Prompt), and Tier-3 (Hardware-Gated Passkey Confirmation) with 100% regex/entropy secret scrubber (`__JARVIS_SECRET_REDACTED__`).
 
 ---
 
 ## Getting Started
 
-### 1. Requirements
-- Python 3.12+ (or 3.13)
-- Node.js 20+ (v22 installed)
-- Rust & Cargo (1.80+ installed)
-- Google Antigravity IDE (`agy` CLI)
-
-### 2. Orchestration Daemon Setup
+### 1-Click Launch (Recommended for Windows 11)
 ```powershell
-cd services/orchestrator-daemon
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-python -m uvicorn main:app --host 127.0.0.1 --port 8420 --reload
+.\jarvis.ps1 launch
 ```
+Or double-click the **`Project J.A.R.V.I.S.`** shortcut on your Windows desktop.
 
-### 3. HUD Frontend Setup
+### CLI Management
 ```powershell
-cd apps/hud-frontend
-npm install
-npm run dev
+.\jarvis.ps1 status    # Audits subsystems, active window telemetry, and DPAPI vault
+.\jarvis.ps1 test      # Executes full 71-test Pytest suite & TypeScript validation
+.\jarvis.ps1 dev       # Starts background FastAPI daemon (8420) and Next.js HUD (3000)
+.\jarvis.ps1 stop      # Gracefully shuts down all background services
 ```
 
 The HUD interface will be accessible at `http://localhost:3000` with the daemon active on `http://127.0.0.1:8420`.
