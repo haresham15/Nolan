@@ -16,7 +16,7 @@ and running automated verification test suites.
 
 param(
     [Parameter(Position=0)]
-    [ValidateSet("start", "status", "test", "set-key", "tile", "stop", "mcps", "siri")]
+    [ValidateSet("start", "status", "test", "set-key", "tile", "stop", "mcps", "siri", "launch", "shortcut")]
     [string]$Action = "status",
 
     [Parameter(Position=1)]
@@ -34,6 +34,38 @@ Write-Host "       PROJECT J.A.R.V.I.S. — WINDOWS 11 ORCHESTRATOR     " -Foreg
 Write-Host "==========================================================" -ForegroundColor Cyan
 
 switch ($Action) {
+    "launch" {
+        # Check if daemon is running on 8420
+        $DaemonLive = Test-NetConnection -ComputerName 127.0.0.1 -Port 8420 -InformationLevel Quiet -WarningAction SilentlyContinue
+        if (-not $DaemonLive) {
+            Write-Host "[1/3] Starting Orchestrator Daemon (:8420)..." -ForegroundColor Yellow
+            Start-Process python -ArgumentList "-m uvicorn main:app --app-dir services/orchestrator-daemon --host 127.0.0.1 --port 8420 --reload" -WorkingDirectory $WorkspaceRoot -WindowStyle Minimized
+            Start-Sleep -Seconds 2
+        }
+
+        # Check if HUD is running on 3000
+        $HudLive = Test-NetConnection -ComputerName 127.0.0.1 -Port 3000 -InformationLevel Quiet -WarningAction SilentlyContinue
+        if (-not $HudLive) {
+            Write-Host "[2/3] Starting HUD Server (:3000)..." -ForegroundColor Yellow
+            Start-Process npm -ArgumentList "run dev --prefix apps/hud-frontend" -WorkingDirectory $WorkspaceRoot -WindowStyle Minimized
+            Start-Sleep -Seconds 3
+        }
+
+        Write-Host "[3/3] Opening J.A.R.V.I.S. Command Deck Native Window..." -ForegroundColor Yellow
+        $EdgePath = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+        if (Test-Path $EdgePath) {
+            Start-Process $EdgePath -ArgumentList "--app=http://localhost:3000", "--window-size=1440,900"
+        } else {
+            Start-Process "http://localhost:3000"
+        }
+
+        Write-Host "`n✓ J.A.R.V.I.S. is live on your desktop, sir." -ForegroundColor Green
+    }
+
+    "shortcut" {
+        & "$WorkspaceRoot\scripts\create_desktop_shortcut.ps1"
+    }
+
     "start" {
         Write-Host "[1/2] Launching Orchestrator Daemon on http://127.0.0.1:8420..." -ForegroundColor Yellow
         $DaemonJob = Start-Process python -ArgumentList "-m uvicorn main:app --app-dir services/orchestrator-daemon --host 127.0.0.1 --port 8420 --reload" -WorkingDirectory $WorkspaceRoot -PassThru -WindowStyle Minimized
