@@ -16,7 +16,9 @@ import { MemoryVault } from "@/components/MemoryVault";
 import { SystemHealthMonitor } from "@/components/SystemHealthMonitor";
 import { SpotlightCommandBar } from "@/components/SpotlightCommandBar";
 import { McpExplorerModal } from "@/components/McpExplorerModal";
-import { Terminal, Shield, Zap, Search, Mic, LayoutGrid, Camera, AlertOctagon, Network, Monitor } from "lucide-react";
+import { AntigravityWorkspaceSidebar } from "@/components/AntigravityWorkspaceSidebar";
+import { FilePreviewModal } from "@/components/FilePreviewModal";
+import { Terminal, Shield, Zap, Search, Mic, LayoutGrid, Camera, AlertOctagon, Network, Monitor, FolderTree } from "lucide-react";
 
 export default function JarvisHudDashboard() {
   const {
@@ -29,6 +31,8 @@ export default function JarvisHudDashboard() {
     setMcpExplorerOpen,
     activeWindow,
     fetchActiveWindow,
+    sidebarOpen,
+    toggleSidebar,
   } = useJarvisHudStore();
   const [screenOcrStatus, setScreenOcrStatus] = useState<string | null>(null);
 
@@ -73,9 +77,28 @@ export default function JarvisHudDashboard() {
       {/* Floating MCP Client Pool Explorer Modal */}
       <McpExplorerModal />
 
+      {/* Floating In-HUD File & Artifact Code Viewer */}
+      <FilePreviewModal />
+
       {/* Top Navigation Bar */}
       <header className="flex items-center justify-between px-5 py-3 rounded-xl bg-jarvis-surface/80 border border-jarvis-border/60 backdrop-blur-md">
         <div className="flex items-center gap-3">
+          <button
+            onClick={toggleSidebar}
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-mono transition-colors ${
+              sidebarOpen
+                ? "bg-jarvis-cyan/15 text-jarvis-cyan border-jarvis-cyan/40 shadow-[0_0_10px_rgba(56,189,248,0.2)]"
+                : "bg-jarvis-card hover:bg-jarvis-border border-jarvis-border text-neutral-300"
+            }`}
+            title="Toggle Workspace Sidebar (Ctrl+B)"
+          >
+            <FolderTree className="w-3.5 h-3.5 text-jarvis-cyan" />
+            <span className="hidden sm:inline">Workspace</span>
+            <kbd className="text-[9px] bg-jarvis-surface px-1 py-0.2 rounded border border-jarvis-border text-neutral-400">
+              Ctrl+B
+            </kbd>
+          </button>
+
           <div className="w-8 h-8 rounded-lg bg-jarvis-cyan/15 border border-jarvis-cyan/40 flex items-center justify-center shadow-[0_0_12px_rgba(56,189,248,0.25)]">
             <span className="font-mono text-sm font-bold text-jarvis-cyan">J</span>
           </div>
@@ -179,30 +202,35 @@ export default function JarvisHudDashboard() {
       {/* Module 9: Unified Day Ribbon */}
       <UnifiedDayRibbon />
 
-      {/* Main 3-Column Tactical Bento Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1">
-        {/* Left Rail (3 cols) */}
-        <div className="lg:col-span-3 space-y-4 flex flex-col">
-          <TokenLedgerDock />
-          <SprintMonitor />
-          <SystemHealthMonitor />
-        </div>
+      {/* Interactive Antigravity Workspace Sidebar + Main Bento Grid */}
+      <div className="flex gap-4 flex-1 items-start min-h-0">
+        <AntigravityWorkspaceSidebar />
 
-        {/* Center Stage (6 cols) */}
-        <div className="lg:col-span-6 space-y-4 flex flex-col">
-          <div className="h-[480px]">
-            <CommandStream />
+        {/* Main 3-Column Tactical Bento Grid */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1 min-w-0">
+          {/* Left Rail (3 cols) */}
+          <div className="lg:col-span-3 space-y-4 flex flex-col">
+            <TokenLedgerDock />
+            <SprintMonitor />
+            <SystemHealthMonitor />
           </div>
-          <DagVisualizer />
-          <AcademicSplitDeck />
-        </div>
 
-        {/* Right Rail (3 cols) */}
-        <div className="lg:col-span-3 space-y-4 flex flex-col">
-          <PermissionQueue />
-          <LightingMatrix />
-          <MediaTelemetryDeck />
-          <MemoryVault />
+          {/* Center Stage (6 cols) */}
+          <div className="lg:col-span-6 space-y-4 flex flex-col">
+            <div className="h-[480px]">
+              <CommandStream />
+            </div>
+            <DagVisualizer />
+            <AcademicSplitDeck />
+          </div>
+
+          {/* Right Rail (3 cols) */}
+          <div className="lg:col-span-3 space-y-4 flex flex-col">
+            <PermissionQueue />
+            <LightingMatrix />
+            <MediaTelemetryDeck />
+            <MemoryVault />
+          </div>
         </div>
       </div>
 

@@ -52,6 +52,7 @@ from telemetry.hardware import hardware_monitor
 from telemetry.window_tracker import window_tracker
 from hydrogen_router.ast_slicer import ast_slicer
 from voice_pipeline import stt_engine, wispr_flow_engine
+from workspace import workspace_service
 
 app = FastAPI(
     title="Project J.A.R.V.I.S. Local Daemon",
@@ -218,6 +219,19 @@ async def execute_command(req: CommandRequest):
 
     if not voice_speech:
         voice_speech = dispatcher.generate_jarvis_persona_speech("ready", f"Executed {len(results)} task nodes.")
+
+    # Record DAG execution to local persistence
+    try:
+        db.record_dag_execution(
+            dag_id=dag.dag_id,
+            prompt=scrubbed_prompt,
+            dag_data=dag.model_dump(mode="json"),
+            status=dag.status,
+            execution_time_ms=dag.execution_time_ms or 15.0,
+            message_id=msg_id,
+        )
+    except Exception as db_err:
+        print(f"[DB] Warning: Failed to record DAG execution: {db_err}")
 
     # Record assistant message
     db.record_message(session_id, "JARVIS", "TEXT", voice_speech)
@@ -496,3 +510,88 @@ async def transcribe_audio_payload(payload: Dict[str, Any]):
     )
     res = await stt_engine.transcribe(b"", context=context)
     return res
+
+
+# ==============================================================================
+# Workspace, Organization & Artifact Vault API Endpoints
+# ==============================================================================
+
+@app.get("/api/v1/workspace/tree")
+async def get_workspace_tree(subpath: str = "", max_depth: int = 4):
+    """
+    Returns an Antigravity-style hierarchical file tree with git dirty states ([M], [U], [A]).
+    """
+    try:
+        tree_data = workspace_service.get_file_tree(subpath=subpath, max_depth=max_depth)
+        return tree_data
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to generate workspace tree: {str(e)}")
+
+
+@app.get("/api/v1/workspace/file")
+async def get_workspace_file_content(path: str):
+    """
+    Safely reads file contents for the in-HUD preview modal, annotating language and stats.
+    """
+    if not path:
+        raise HTTPException(status_code=400, detail="Missing required 'path' query parameter.")
+    try:
+        file_info = workspace_service.read_file_content(path)
+        return file_info
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
+    except FileNotFoundError as fnf:
+        raise HTTPException(status_code=404, detail=str(fnf))
+    except ValueError as ve:
+        raise HTTPException(status_code=413, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to read file: {str(e)}")
+
+
+@app.get("/api/v1/workspace/artifacts")
+async def get_workspace_artifacts():
+    """
+    Returns the curated list of key project deliverables, specifications, design tokens, and manifests.
+    """
+    return {
+        "success": True,
+        "artifacts": workspace_service.list_artifacts(),
+    }
+
+
+@app.get("/api/v1/workspace/tasks/history")
+async def get_task_history(limit: int = 30):
+    """
+    Returns historical and active DAG executions with status, timing, and node breakdowns.
+    """
+    history = db.list_dag_executions(limit=limit)
+    return {
+        "success": True,
+        "total_count": len(history),
+        "history": history,
+    }
+
+
+@app.get("/api/v1/workspace/academic")
+async def get_academic_courses():
+    """
+    Returns Canvas LMS-linked course models, assignment rubrics, and split-brain synthesis state.
+    """
+    return {
+        "success": True,
+        "courses": workspace_service.get_academic_courses(),
+    }
+
+
+@app.get("/api/v1/workspace/zones")
+async def get_smart_home_zones():
+    """
+    Returns smart home room zones, lighting fixtures, and context automation scenes.
+    """
+    return {
+        "success": True,
+        "zones": workspace_service.get_smart_home_zones(),
+    }
+

@@ -72,6 +72,81 @@ export interface ActiveWindowData {
   timestamp_iso: string;
 }
 
+export interface WorkspaceTreeNode {
+  name: string;
+  path: string;
+  type: "file" | "directory";
+  extension?: string;
+  language?: string;
+  size_bytes?: number;
+  modified_iso?: string;
+  git_status?: "M" | "U" | "A";
+  children?: WorkspaceTreeNode[];
+}
+
+export interface ArtifactItem {
+  id: string;
+  title: string;
+  category: string;
+  path: string;
+  description: string;
+  badge: string;
+  exists: boolean;
+  size_bytes: number;
+  size_formatted: string;
+}
+
+export interface DagHistoryItem {
+  id: string;
+  message_id?: string;
+  prompt: string;
+  status: string;
+  execution_time_ms: number;
+  created_at: string;
+  dag: DagState;
+  node_count: number;
+}
+
+export interface AcademicAssignment {
+  id: string;
+  title: string;
+  due: string;
+  status: string;
+  artifact_path?: string;
+  rubric_points: number;
+  rubric_items: { name: string; points: number }[];
+  split_brain_ready: boolean;
+}
+
+export interface AcademicCourseItem {
+  id: string;
+  code: string;
+  title: string;
+  instructor: string;
+  term: string;
+  color_hue: number;
+  assignments: AcademicAssignment[];
+}
+
+export interface SmartHomeZoneItem {
+  id: string;
+  name: string;
+  icon: string;
+  active_scene: string;
+  devices: any[];
+}
+
+export interface FilePreviewData {
+  path: string;
+  name: string;
+  extension: string;
+  language: string;
+  size_bytes: number;
+  lines: number;
+  content: string;
+  modified_iso: string;
+}
+
 interface JarvisHudState {
   wsConnected: boolean;
   spotlightOpen: boolean;
@@ -86,6 +161,18 @@ interface JarvisHudState {
   activeWindow: ActiveWindowData | null;
   activeProtocol: string | null;
   sttEngine: "WISPR_FLOW" | "FASTER_WHISPER";
+
+  // Workspace & Organization Sidebar State
+  sidebarOpen: boolean;
+  sidebarTab: "files" | "tasks" | "artifacts" | "academic" | "zones" | "mcps";
+  sidebarSearch: string;
+  workspaceTree: WorkspaceTreeNode | null;
+  artifactsList: ArtifactItem[];
+  taskHistory: DagHistoryItem[];
+  academicCourses: AcademicCourseItem[];
+  smartHomeZones: SmartHomeZoneItem[];
+  activeFilePreview: FilePreviewData | null;
+  expandedFolders: Record<string, boolean>;
 
   // Actions
   setSpotlightOpen: (open: boolean) => void;
@@ -105,6 +192,21 @@ interface JarvisHudState {
   fetchActiveWindow: () => Promise<void>;
   callMcpTool: (serverName: string, toolName: string, args: Record<string, any>) => Promise<any>;
   initWebSocket: () => void;
+
+  // Sidebar Actions
+  setSidebarOpen: (open: boolean) => void;
+  toggleSidebar: () => void;
+  setSidebarTab: (tab: "files" | "tasks" | "artifacts" | "academic" | "zones" | "mcps") => void;
+  setSidebarSearch: (query: string) => void;
+  toggleFolder: (path: string) => void;
+  fetchWorkspaceTree: () => Promise<void>;
+  fetchArtifactsList: () => Promise<void>;
+  fetchTaskHistory: () => Promise<void>;
+  fetchAcademicCourses: () => Promise<void>;
+  fetchSmartHomeZones: () => Promise<void>;
+  openFilePreview: (path: string) => Promise<void>;
+  closeFilePreview: () => void;
+  selectDagFromHistory: (dagId: string) => void;
 }
 
 const API_BASE = "http://127.0.0.1:8420";
@@ -145,6 +247,18 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
   activeWindow: null,
   activeProtocol: null,
   sttEngine: "WISPR_FLOW",
+
+  // Workspace & Organization Sidebar Initial State
+  sidebarOpen: true,
+  sidebarTab: "files",
+  sidebarSearch: "",
+  workspaceTree: null,
+  artifactsList: [],
+  taskHistory: [],
+  academicCourses: [],
+  smartHomeZones: [],
+  activeFilePreview: null,
+  expandedFolders: { apps: true, packages: true, docs: true, services: true },
 
   setSpotlightOpen: (open) => set({ spotlightOpen: open }),
   setMcpExplorerOpen: (open) => set({ mcpExplorerOpen: open }),
@@ -312,6 +426,99 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
       return await res.json();
     } catch (err) {
       return { success: false, error: String(err) };
+    }
+  },
+
+  setSidebarOpen: (open) => set({ sidebarOpen: open }),
+  toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
+  setSidebarTab: (tab) => set({ sidebarTab: tab }),
+  setSidebarSearch: (query) => set({ sidebarSearch: query }),
+  toggleFolder: (path) =>
+    set((state) => ({
+      expandedFolders: {
+        ...state.expandedFolders,
+        [path]: !state.expandedFolders[path],
+      },
+    })),
+
+  fetchWorkspaceTree: async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/workspace/tree`);
+      if (res.ok) {
+        const data = await res.json();
+        set({ workspaceTree: data.tree });
+      }
+    } catch (e) {
+      console.error("Failed to fetch workspace tree:", e);
+    }
+  },
+
+  fetchArtifactsList: async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/workspace/artifacts`);
+      if (res.ok) {
+        const data = await res.json();
+        set({ artifactsList: data.artifacts || [] });
+      }
+    } catch (e) {
+      console.error("Failed to fetch artifacts list:", e);
+    }
+  },
+
+  fetchTaskHistory: async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/workspace/tasks/history`);
+      if (res.ok) {
+        const data = await res.json();
+        set({ taskHistory: data.history || [] });
+      }
+    } catch (e) {
+      console.error("Failed to fetch task history:", e);
+    }
+  },
+
+  fetchAcademicCourses: async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/workspace/academic`);
+      if (res.ok) {
+        const data = await res.json();
+        set({ academicCourses: data.courses || [] });
+      }
+    } catch (e) {
+      console.error("Failed to fetch academic courses:", e);
+    }
+  },
+
+  fetchSmartHomeZones: async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/workspace/zones`);
+      if (res.ok) {
+        const data = await res.json();
+        set({ smartHomeZones: data.zones || [] });
+      }
+    } catch (e) {
+      console.error("Failed to fetch smart home zones:", e);
+    }
+  },
+
+  openFilePreview: async (path: string) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/workspace/file?path=${encodeURIComponent(path)}`);
+      if (res.ok) {
+        const data = await res.json();
+        set({ activeFilePreview: data });
+      }
+    } catch (e) {
+      console.error("Failed to open file preview:", e);
+    }
+  },
+
+  closeFilePreview: () => set({ activeFilePreview: null }),
+
+  selectDagFromHistory: (dagId: string) => {
+    const item = get().taskHistory.find((h) => h.id === dagId);
+    if (item && item.dag) {
+      set({ currentDag: item.dag });
     }
   },
 
