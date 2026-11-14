@@ -102,10 +102,14 @@ switch ($Action) {
         # Check DPAPI Credentials
         Write-Host "`nChecking Windows DPAPI Credential Vault..." -ForegroundColor Yellow
         python -c "import sys; from pathlib import Path; sys.path.insert(0, 'services/orchestrator-daemon'); sys.path.insert(0, 'packages/contracts/python'); from security.keyring_bridge import keyring_bridge; import json; print(json.dumps(keyring_bridge.list_keys(), indent=2))"
+
+        # Check Voice & STT Engine
+        Write-Host "`nSpeech-to-Text & Voice Engine (Wispr Flow / Faster-Whisper)..." -ForegroundColor Yellow
+        python -c "import sys; from pathlib import Path; sys.path.insert(0, 'services/orchestrator-daemon'); sys.path.insert(0, 'packages/contracts/python'); sys.path.insert(0, 'packages/voice-pipeline'); from voice_pipeline import stt_engine; from security.keyring_bridge import keyring_bridge; import json; print(json.dumps({'active_stt_engine': stt_engine.active_engine.value, 'wispr_flow_key_set': bool(keyring_bridge.get_secret('WISPR_FLOW_API_KEY'))}, indent=2))"
     }
 
     "test" {
-        Write-Host "Running 52+ test J.A.R.V.I.S. Verification Suite across all packages..." -ForegroundColor Yellow
+        Write-Host "Running 58+ test J.A.R.V.I.S. Verification Suite across all packages..." -ForegroundColor Yellow
         python -m pytest packages/hydrogen-router/tests packages/voice-pipeline/tests packages/mcp-servers/tests services/orchestrator-daemon/tests -v
         Write-Host "`nRunning Next.js TypeScript Check..." -ForegroundColor Yellow
         npm run typecheck --prefix apps/hud-frontend

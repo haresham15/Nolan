@@ -66,6 +66,28 @@ class IotDomain(str, Enum):
     IOS_DEVICE = "IOS_DEVICE"
 
 
+class VoiceEngineType(str, Enum):
+    WISPR_FLOW = "WISPR_FLOW"
+    FASTER_WHISPER = "FASTER_WHISPER"
+    SYSTEM_DEFAULT = "SYSTEM_DEFAULT"
+
+
+class WisprFlowFormatMode(str, Enum):
+    AUTO = "auto"
+    CODE_COMMAND = "code_command"
+    FORMAL_DOC = "formal_doc"
+    ACADEMIC_ESSAY = "academic_essay"
+    BULLET_LIST = "bullet_list"
+
+
+class WisprFlowContext(BaseModel):
+    active_app: Optional[str] = None
+    window_title: Optional[str] = None
+    language: str = "en"
+    format_mode: WisprFlowFormatMode = WisprFlowFormatMode.AUTO
+    vocabulary_boost: List[str] = Field(default_factory=list)
+
+
 # --- Request & Payload Models ---
 
 class CommandRequest(BaseModel):

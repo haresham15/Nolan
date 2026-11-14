@@ -5,7 +5,9 @@ import sys
 from pathlib import Path
 
 pkg_dir = Path(__file__).resolve().parent.parent
+root_dir = pkg_dir.parent.parent
 sys.path.insert(0, str(pkg_dir))
+sys.path.insert(0, str(root_dir / "packages" / "contracts" / "python"))
 
 from voice_pipeline import (
     WakeWordDetector,

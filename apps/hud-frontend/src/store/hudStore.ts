@@ -85,11 +85,14 @@ interface JarvisHudState {
   mcpServers: McpServerData[];
   activeWindow: ActiveWindowData | null;
   activeProtocol: string | null;
+  sttEngine: "WISPR_FLOW" | "FASTER_WHISPER";
 
   // Actions
   setSpotlightOpen: (open: boolean) => void;
   setMcpExplorerOpen: (open: boolean) => void;
   setVoiceState: (state: "idle" | "listening" | "thinking" | "speaking" | "interrupted") => void;
+  setSttEngine: (engine: "WISPR_FLOW" | "FASTER_WHISPER") => void;
+  switchSttEngine: (engine: "WISPR_FLOW" | "FASTER_WHISPER") => Promise<void>;
   addMessage: (msg: ChatMessage) => void;
   updateDag: (dag: DagState) => void;
   updateDagNode: (node: DagNodeState) => void;
@@ -141,10 +144,25 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
   mcpServers: [],
   activeWindow: null,
   activeProtocol: null,
+  sttEngine: "WISPR_FLOW",
 
   setSpotlightOpen: (open) => set({ spotlightOpen: open }),
   setMcpExplorerOpen: (open) => set({ mcpExplorerOpen: open }),
   setVoiceState: (state) => set({ voiceState: state }),
+  setSttEngine: (engine) => set({ sttEngine: engine }),
+
+  switchSttEngine: async (engine) => {
+    set({ sttEngine: engine });
+    try {
+      await fetch(`${API_BASE}/api/v1/voice/provider`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ engine }),
+      });
+    } catch (e) {
+      console.error("Failed to sync voice engine with daemon:", e);
+    }
+  },
 
   addMessage: (msg) =>
     set((state) => ({ messages: [...state.messages, msg] })),

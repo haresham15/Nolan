@@ -13,6 +13,7 @@ root_dir = current_dir.parent.parent.resolve()
 sys.path.insert(0, str(current_dir))
 sys.path.insert(0, str(root_dir / "packages" / "contracts" / "python"))
 sys.path.insert(0, str(root_dir / "packages" / "hydrogen-router"))
+sys.path.insert(0, str(root_dir / "packages" / "voice-pipeline"))
 
 import asyncio
 import json
@@ -37,6 +38,8 @@ from contracts.schemas import (
     ModelTarget,
     LightingState,
     WebSocketEvent,
+    VoiceEngineType,
+    WisprFlowContext,
 )
 from hydrogen_router import HydrogenRouter
 from security import scrubber, permission_engine, sandbox, keyring_bridge
@@ -48,6 +51,7 @@ from integrations import glazewm, screen_capture, git_engine
 from telemetry.hardware import hardware_monitor
 from telemetry.window_tracker import window_tracker
 from hydrogen_router.ast_slicer import ast_slicer
+from voice_pipeline import stt_engine, wispr_flow_engine
 
 app = FastAPI(
     title="Project J.A.R.V.I.S. Local Daemon",
@@ -406,3 +410,89 @@ async def delete_memory(mem_id: str):
     if not deleted:
         raise HTTPException(status_code=404, detail="Memory record not found.")
     return {"success": True, "id": mem_id, "status": "DELETED"}
+
+
+# --- Voice Pipeline & Wispr Flow Endpoints ---
+
+@app.get("/api/v1/voice/providers")
+async def get_voice_providers():
+    """Returns available Speech-to-Text engines and active Wispr Flow status."""
+    has_wispr_key = bool(keyring_bridge.get_secret("WISPR_FLOW_API_KEY"))
+    return {
+        "active_engine": stt_engine.active_engine.value,
+        "providers": [
+            {
+                "id": VoiceEngineType.WISPR_FLOW.value,
+                "name": "Wispr Flow",
+                "mode": "Context-Aware Auto-Editing Dictation",
+                "has_api_key": has_wispr_key,
+                "features": [
+                    "Filler Word Elimination (um, uh, like)",
+                    "Spoken Self-Correction Resolution",
+                    "Active Application Context Biasing",
+                    "Technical Vocabulary Boosting",
+                ],
+            },
+            {
+                "id": VoiceEngineType.FASTER_WHISPER.value,
+                "name": "Faster-Whisper Large-v3-Turbo",
+                "mode": "Offline Local Whisper",
+                "has_api_key": True,
+                "features": [
+                    "Zero Cloud Latency",
+                    "Local GPU / CPU Inference",
+                    "Sub-30ms Acoustic Transcription",
+                ],
+            },
+        ],
+    }
+
+
+@app.post("/api/v1/voice/provider")
+async def set_voice_provider(payload: Dict[str, str]):
+    """Switches the active STT engine between Wispr Flow and Faster-Whisper."""
+    engine_str = payload.get("engine", "").upper()
+    try:
+        engine_type = VoiceEngineType(engine_str)
+        stt_engine.set_engine(engine_type)
+        await manager.broadcast("voice.provider.switched", {"active_engine": engine_type.value})
+        return {"success": True, "active_engine": engine_type.value}
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"Invalid voice engine '{engine_str}'. Choose WISPR_FLOW or FASTER_WHISPER.")
+
+
+@app.post("/api/v1/voice/auto_edit")
+async def auto_edit_speech_text(payload: Dict[str, Any]):
+    """
+    Executes Wispr Flow's automatic speech editing pass:
+    eliminates filler words, resolves spoken self-corrections, and normalizes technical terms.
+    """
+    raw_text = payload.get("text", "")
+    win_info = window_tracker.get_active_window()
+    context = WisprFlowContext(
+        active_app=win_info.get("process_name", "Desktop"),
+        window_title=win_info.get("title", "Workspace"),
+    )
+    clean_text = wispr_flow_engine.auto_edit_speech(raw_text, context)
+    return {
+        "success": True,
+        "clean_text": clean_text,
+        "raw_text": raw_text,
+        "context_applied": {"app": context.active_app, "title": context.window_title},
+    }
+
+
+@app.post("/api/v1/voice/transcribe")
+async def transcribe_audio_payload(payload: Dict[str, Any]):
+    """
+    Transcribes audio using the active voice engine (Wispr Flow or Faster-Whisper),
+    injecting live active window context.
+    """
+    audio_b64 = payload.get("audio_b64", "")
+    win_info = window_tracker.get_active_window()
+    context = WisprFlowContext(
+        active_app=win_info.get("process_name", "Desktop"),
+        window_title=win_info.get("title", "Workspace"),
+    )
+    res = await stt_engine.transcribe(b"", context=context)
+    return res

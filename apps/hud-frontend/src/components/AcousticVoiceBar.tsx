@@ -2,10 +2,10 @@
 
 import React, { useEffect, useState, useRef } from "react";
 import { useJarvisHudStore } from "@/store/hudStore";
-import { Mic, Activity, Volume2, AlertOctagon, Radio } from "lucide-react";
+import { Mic, Activity, Volume2, AlertOctagon, Radio, Sparkles } from "lucide-react";
 
 export function AcousticVoiceBar() {
-  const { voiceState, setVoiceState } = useJarvisHudStore();
+  const { voiceState, setVoiceState, sttEngine, switchSttEngine } = useJarvisHudStore();
   const [waveHeights, setWaveHeights] = useState<number[]>(Array(36).fill(12));
   const [isLiveMicActive, setIsLiveMicActive] = useState(false);
 
@@ -149,6 +149,21 @@ export function AcousticVoiceBar() {
 
       {/* Live Mic Toggle & Testing Controls */}
       <div className="flex items-center gap-2">
+        <button
+          onClick={() =>
+            switchSttEngine(sttEngine === "WISPR_FLOW" ? "FASTER_WHISPER" : "WISPR_FLOW")
+          }
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-mono border transition-all ${
+            sttEngine === "WISPR_FLOW"
+              ? "bg-jarvis-cyan/15 text-jarvis-cyan border-jarvis-cyan/50 shadow-[0_0_10px_rgba(56,189,248,0.2)]"
+              : "bg-jarvis-card text-neutral-300 border-jarvis-border hover:border-neutral-600"
+          }`}
+          title="Toggle Speech-to-Text Engine (Wispr Flow Auto-Edit vs Faster-Whisper Turbo)"
+        >
+          <Sparkles className="w-3 h-3 text-jarvis-cyan" />
+          <span>{sttEngine === "WISPR_FLOW" ? "Wispr Flow (Auto-Edit)" : "Whisper Turbo"}</span>
+        </button>
+
         <button
           onClick={toggleLiveMic}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-mono border transition-colors ${

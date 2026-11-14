@@ -7,6 +7,7 @@ from pathlib import Path
 daemon_dir = Path(__file__).resolve().parent.parent
 root_dir = daemon_dir.parent.parent
 sys.path.insert(0, str(daemon_dir))
+sys.path.insert(0, str(root_dir / "packages" / "contracts" / "python"))
 
 from security.keyring_bridge import WindowsKeyringBridge
 

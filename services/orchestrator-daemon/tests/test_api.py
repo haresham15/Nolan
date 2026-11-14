@@ -112,3 +112,31 @@ def test_siri_webhook_endpoint():
     assert data["status"] == "RECEIVED"
     assert data["device"] == "iPhone"
     assert data["battery"] == 0.88
+
+
+def test_voice_providers_and_auto_edit_endpoints():
+    # 1. Get providers
+    res_get = client.get("/api/v1/voice/providers")
+    assert res_get.status_code == 200
+    data = res_get.json()
+    assert "active_engine" in data
+    assert any(p["id"] == "WISPR_FLOW" for p in data["providers"])
+
+    # 2. Switch provider
+    res_switch = client.post("/api/v1/voice/provider", json={"engine": "WISPR_FLOW"})
+    assert res_switch.status_code == 200
+    assert res_switch.json()["active_engine"] == "WISPR_FLOW"
+
+    # 3. Test Auto-Edit
+    res_edit = client.post("/api/v1/voice/auto_edit", json={
+        "text": "Um, set brightness to 30, wait no make it 90 percent"
+    })
+    assert res_edit.status_code == 200
+    edit_data = res_edit.json()
+    assert "90 percent" in edit_data["clean_text"]
+    assert "um" not in edit_data["clean_text"].lower()
+
+    # 4. Test Transcribe
+    res_transcribe = client.post("/api/v1/voice/transcribe", json={"audio_b64": ""})
+    assert res_transcribe.status_code == 200
+    assert res_transcribe.json()["success"] is True
