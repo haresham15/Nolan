@@ -45,6 +45,14 @@ def test_command_endpoint_engineering():
     assert len(dag["nodes"]) == 4
 
 
+def test_emergency_abort_endpoint():
+    res = client.post("/api/v1/abort")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["success"] is True
+    assert data["status"] == "ABORTED"
+
+
 def test_trigger_macro_protocol():
     res = client.post(f"/api/v1/protocols/{ProtocolId.MORNING_BOOT.value}/trigger", json={})
     assert res.status_code == 200

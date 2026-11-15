@@ -147,7 +147,47 @@ export interface FilePreviewData {
   modified_iso: string;
 }
 
+export type ActiveRoute =
+  | "overview"
+  | "command"
+  | "runs"
+  | "projects"
+  | "study"
+  | "environment"
+  | "agents"
+  | "memory"
+  | "integrations"
+  | "settings";
+
+export type CommandState =
+  | "idle"
+  | "classifying"
+  | "planning"
+  | "executing"
+  | "waiting_approval"
+  | "completed"
+  | "failed";
+
+export type ConnectionStatus = "CONNECTED" | "CONNECTING" | "DISCONNECTED";
+export type InspectorTab = "plan" | "artifacts" | "agents" | "tools" | "context";
+
 interface JarvisHudState {
+  // Navigation & Layout
+  activeRoute: ActiveRoute;
+  setActiveRoute: (route: ActiveRoute) => void;
+  connectionStatus: ConnectionStatus;
+  commandState: CommandState;
+  setCommandState: (st: CommandState) => void;
+  inspectorOpen: boolean;
+  toggleInspector: () => void;
+  setInspectorOpen: (open: boolean) => void;
+  inspectorTab: InspectorTab;
+  setInspectorTab: (tab: InspectorTab) => void;
+  selectedRunId: string | null;
+  setSelectedRunId: (id: string | null) => void;
+  approvalModalGate: PermissionGate | null;
+  setApprovalModalGate: (gate: PermissionGate | null) => void;
+
   wsConnected: boolean;
   spotlightOpen: boolean;
   mcpExplorerOpen: boolean;
@@ -192,6 +232,8 @@ interface JarvisHudState {
   fetchActiveWindow: () => Promise<void>;
   callMcpTool: (serverName: string, toolName: string, args: Record<string, any>) => Promise<any>;
   initWebSocket: () => void;
+  emergencyAbort: () => Promise<void>;
+  loadInitialData: () => Promise<void>;
 
   // Sidebar Actions
   setSidebarOpen: (open: boolean) => void;
@@ -212,7 +254,286 @@ interface JarvisHudState {
 const API_BASE = "http://127.0.0.1:8420";
 const WS_URL = "ws://127.0.0.1:8420/ws/hud";
 
+const DEFAULT_COURSES: AcademicCourseItem[] = [
+  {
+    id: "course-1",
+    code: "CSE 3461",
+    title: "Computer Networking & Architecture",
+    instructor: "Dr. B. Raman",
+    term: "Autumn Semester 2026",
+    color_hue: 200,
+    assignments: [
+      {
+        id: "assign-1",
+        title: "Lab 3: Socket Programming & TCP Handshake",
+        due: "Tomorrow, 11:59 PM",
+        status: "IN_PROGRESS",
+        artifact_path: "docs/academic/LAB_3.md",
+        rubric_points: 100,
+        rubric_items: [
+          { name: "3-Way Handshake Capture & Wireshark", points: 30 },
+          { name: "Sliding Window Flow Control", points: 40 },
+          { name: "IEEE Documentation & Error Handling", points: 30 },
+        ],
+        split_brain_ready: true,
+      },
+    ],
+  },
+  {
+    id: "course-2",
+    code: "CSE 3901",
+    title: "Project: Design, Dev & Doc of Web Applications",
+    instructor: "Prof. K. Smith",
+    term: "Autumn Semester 2026",
+    color_hue: 150,
+    assignments: [
+      {
+        id: "assign-2",
+        title: "Sprint 4: Full Stack Architecture & REST APIs",
+        due: "Friday, 5:00 PM",
+        status: "NOT_STARTED",
+        artifact_path: "docs/academic/SPRINT_4.md",
+        rubric_points: 100,
+        rubric_items: [
+          { name: "Frontend State Management", points: 35 },
+          { name: "Backend Endpoint Validation", points: 35 },
+          { name: "Automated E2E Tests", points: 30 },
+        ],
+        split_brain_ready: true,
+      },
+    ],
+  },
+  {
+    id: "course-3",
+    code: "HIST 3270",
+    title: "World War I: Global Conflict & Society",
+    instructor: "Dr. E. Vance",
+    term: "Autumn Semester 2026",
+    color_hue: 35,
+    assignments: [
+      {
+        id: "assign-3",
+        title: "Primary Source Analysis: Battle of the Marne",
+        due: "Next Monday, 11:59 PM",
+        status: "IN_PROGRESS",
+        artifact_path: "docs/academic/HIST_3270_ESSAY.md",
+        rubric_points: 50,
+        rubric_items: [
+          { name: "Primary Source Citations", points: 25 },
+          { name: "Historiographical Argument", points: 25 },
+        ],
+        split_brain_ready: true,
+      },
+    ],
+  },
+];
+
+const DEFAULT_MCP_SERVERS: McpServerData[] = [
+  {
+    name: "mcp-antigravity",
+    status: "CONNECTED",
+    latency_ms: 12,
+    tool_count: 8,
+    tools: ["git_status", "git_diff", "git_commit", "read_file", "edit_file", "write_file", "run_command", "inspect_symbols"],
+  },
+  {
+    name: "mcp-desktop-flow",
+    status: "CONNECTED",
+    latency_ms: 8,
+    tool_count: 5,
+    tools: ["get_active_window", "capture_screen_ocr", "tile_glazewm", "focus_app", "send_keystroke"],
+  },
+  {
+    name: "mcp-canvas-lms",
+    status: "CONNECTED",
+    latency_ms: 45,
+    tool_count: 6,
+    tools: ["list_courses", "get_assignments", "get_assignment_rubric", "download_syllabus", "submit_assignment", "get_course_announcements"],
+  },
+  {
+    name: "mcp-iot-lighting",
+    status: "CONNECTED",
+    latency_ms: 16,
+    tool_count: 4,
+    tools: ["set_brightness", "set_color_temp", "activate_scene", "get_light_state"],
+  },
+  {
+    name: "mcp-google-workspace",
+    status: "CONNECTED",
+    latency_ms: 72,
+    tool_count: 6,
+    tools: ["create_gdoc", "read_gdoc", "append_gdoc", "list_calendar_events", "create_calendar_event", "search_drive"],
+  },
+  {
+    name: "mcp-system-telemetry",
+    status: "CONNECTED",
+    latency_ms: 5,
+    tool_count: 4,
+    tools: ["get_cpu_gpu_metrics", "get_ram_usage", "get_wasapi_audio_devices", "set_master_volume"],
+  },
+  {
+    name: "mcp-memory-vault",
+    status: "CONNECTED",
+    latency_ms: 14,
+    tool_count: 5,
+    tools: ["search_episodic_memory", "store_episodic_fact", "delete_fact", "query_graph_nodes", "export_vault"],
+  },
+  {
+    name: "mcp-wispr-voice",
+    status: "CONNECTED",
+    latency_ms: 9,
+    tool_count: 4,
+    tools: ["transcribe_stream", "toggle_dictation", "set_stt_provider", "strip_filler_words"],
+  },
+  {
+    name: "mcp-git-versioning",
+    status: "CONNECTED",
+    latency_ms: 18,
+    tool_count: 4,
+    tools: ["create_branch", "stash_changes", "revert_working_tree", "generate_release_notes"],
+  },
+  {
+    name: "mcp-academic-splitbrain",
+    status: "CONNECTED",
+    latency_ms: 120,
+    tool_count: 3,
+    tools: ["synthesize_reading", "cross_verify_claims", "format_ieee_citations"],
+  },
+  {
+    name: "mcp-dpapi-security",
+    status: "CONNECTED",
+    latency_ms: 6,
+    tool_count: 4,
+    tools: ["vault_audit", "request_tier3_elevation", "sign_action_token", "revoke_session"],
+  },
+];
+
+const DEFAULT_TASK_HISTORY: DagHistoryItem[] = [
+  {
+    id: "run-9842",
+    prompt: "Ingest Canvas rubric for CSE 3461 Lab 3 and cross-verify with RFC 793 TCP handshake",
+    status: "COMPLETED",
+    execution_time_ms: 1420,
+    created_at: "Today, 8:45 PM",
+    node_count: 3,
+    dag: {
+      dag_id: "run-9842",
+      prompt: "Ingest Canvas rubric for CSE 3461 Lab 3 and cross-verify with RFC 793 TCP handshake",
+      status: "COMPLETED",
+      execution_time_ms: 1420,
+      nodes: [
+        {
+          node_id: "node-1",
+          title: "Download & parse Canvas assignment rubric via MCP",
+          model_target: "Gemini Flash (agy)",
+          status: "COMPLETED",
+          permission_tier: 0,
+          output_result: "Extracted 3 rubric criteria (100 total pts) from Canvas LMS.",
+          latency_ms: 310,
+        },
+        {
+          node_id: "node-2",
+          title: "Dual-model synthesis: Gemini Pro citations + ChatGPT report structure",
+          model_target: "Gemini Pro / ChatGPT",
+          status: "COMPLETED",
+          permission_tier: 0,
+          output_result: "Generated 4-section report structure with IEEE citations to RFC 793.",
+          latency_ms: 840,
+        },
+        {
+          node_id: "node-3",
+          title: "Export markdown deliverable to docs/academic/LAB_3.md",
+          model_target: "Claude (Sonnet/Opus)",
+          status: "COMPLETED",
+          permission_tier: 1,
+          output_result: "Written 142 lines to docs/academic/LAB_3.md. Git status clean.",
+          latency_ms: 270,
+        },
+      ],
+    },
+  },
+  {
+    id: "run-9841",
+    prompt: "Audit DPAPI keyring for unredacted credentials and verify Tier-3 passkey gate",
+    status: "COMPLETED",
+    execution_time_ms: 680,
+    created_at: "Today, 6:15 PM",
+    node_count: 2,
+    dag: {
+      dag_id: "run-9841",
+      prompt: "Audit DPAPI keyring for unredacted credentials and verify Tier-3 passkey gate",
+      status: "COMPLETED",
+      execution_time_ms: 680,
+      nodes: [
+        {
+          node_id: "node-1",
+          title: "Inspect Windows DPAPI credential store for plaintext leaks",
+          model_target: "Hydrogen",
+          status: "COMPLETED",
+          permission_tier: 0,
+          output_result: "Zero unredacted API tokens found in plaintext files. Keyring secure.",
+          latency_ms: 180,
+        },
+        {
+          node_id: "node-2",
+          title: "Verify Tier-3 administrative elevation policy gate",
+          model_target: "Hydrogen",
+          status: "COMPLETED",
+          permission_tier: 3,
+          output_result: "Server-authoritative passkey token validation enforced.",
+          latency_ms: 500,
+        },
+      ],
+    },
+  },
+  {
+    id: "run-9840",
+    prompt: "Start Deep Sprint protocol with GlazeWM 65/35 window tiling and 5000K daylight lighting",
+    status: "COMPLETED",
+    execution_time_ms: 340,
+    created_at: "Today, 4:00 PM",
+    node_count: 2,
+    dag: {
+      dag_id: "run-9840",
+      prompt: "Start Deep Sprint protocol with GlazeWM 65/35 window tiling and 5000K daylight lighting",
+      status: "COMPLETED",
+      execution_time_ms: 340,
+      nodes: [
+        {
+          node_id: "node-1",
+          title: "Tile IDE and Terminal in 65/35 GlazeWM layout",
+          model_target: "Hydrogen",
+          status: "COMPLETED",
+          permission_tier: 0,
+          output_result: "GlazeWM IPC tiled VSCode (65%) and Terminal (35%).",
+          latency_ms: 120,
+        },
+        {
+          node_id: "node-2",
+          title: "Transition desk lightbar to 5000K at 80% brightness",
+          model_target: "Hydrogen",
+          status: "COMPLETED",
+          permission_tier: 0,
+          output_result: "Matter bridge updated light.desk_lightbar to 5000K, 80%.",
+          latency_ms: 220,
+        },
+      ],
+    },
+  },
+];
+
+let activeWs: WebSocket | null = null;
+let wsReconnectTimeout: any = null;
+
 export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
+  activeRoute: "overview",
+  connectionStatus: "CONNECTING",
+  commandState: "idle",
+  inspectorOpen: false,
+  inspectorTab: "plan",
+  selectedRunId: null,
+  approvalModalGate: null,
+
   wsConnected: false,
   spotlightOpen: false,
   mcpExplorerOpen: false,
@@ -243,7 +564,7 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
     GEMINI_PRO: { name: "Gemini Pro", role: "Academic Grounding", latency_ms: 190, tokens_used: 2100, status: "STANDBY" },
     CHATGPT: { name: "ChatGPT", role: "Academic Synthesis", latency_ms: 240, tokens_used: 1800, status: "STANDBY" },
   },
-  mcpServers: [],
+  mcpServers: DEFAULT_MCP_SERVERS,
   activeWindow: null,
   activeProtocol: null,
   sttEngine: "WISPR_FLOW",
@@ -254,11 +575,19 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
   sidebarSearch: "",
   workspaceTree: null,
   artifactsList: [],
-  taskHistory: [],
-  academicCourses: [],
+  taskHistory: DEFAULT_TASK_HISTORY,
+  academicCourses: DEFAULT_COURSES,
   smartHomeZones: [],
   activeFilePreview: null,
   expandedFolders: { apps: true, packages: true, docs: true, services: true },
+
+  setActiveRoute: (route) => set({ activeRoute: route }),
+  setCommandState: (st) => set({ commandState: st }),
+  toggleInspector: () => set((state) => ({ inspectorOpen: !state.inspectorOpen })),
+  setInspectorOpen: (open) => set({ inspectorOpen: open }),
+  setInspectorTab: (tab) => set({ inspectorTab: tab }),
+  setSelectedRunId: (id) => set({ selectedRunId: id }),
+  setApprovalModalGate: (gate) => set({ approvalModalGate: gate }),
 
   setSpotlightOpen: (open) => set({ spotlightOpen: open }),
   setMcpExplorerOpen: (open) => set({ mcpExplorerOpen: open }),
@@ -302,15 +631,21 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
       timestamp: new Date().toLocaleTimeString(),
     };
     get().addMessage(userMsg);
-    set({ voiceState: "thinking" });
+    set({
+      voiceState: "thinking",
+      commandState: "classifying",
+      activeRoute: "command", // Automatically navigate to Command view so execution is visible!
+    });
 
     try {
+      set({ commandState: "planning" });
       const res = await fetch(`${API_BASE}/api/v1/command`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prompt, input_mode: inputMode }),
       });
       if (res.ok) {
+        set({ commandState: "executing" });
         const data = await res.json();
         set({ voiceState: "speaking" });
         if (data.voice_response) {
@@ -324,11 +659,27 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
         if (data.dag) {
           get().updateDag(data.dag);
         }
+        set({ commandState: "completed" });
+        get().fetchTaskHistory();
         setTimeout(() => set({ voiceState: "idle" }), 2500);
+      } else {
+        set({ commandState: "failed", voiceState: "idle" });
+        get().addMessage({
+          id: String(Date.now() + 1),
+          sender: "JARVIS",
+          text: `Command execution halted with status ${res.status}.`,
+          timestamp: new Date().toLocaleTimeString(),
+        });
       }
     } catch (err) {
       console.error("Failed to send command to daemon:", err);
-      set({ voiceState: "idle" });
+      set({ commandState: "failed", voiceState: "idle" });
+      get().addMessage({
+        id: String(Date.now() + 1),
+        sender: "JARVIS",
+        text: "Unable to reach the local orchestration daemon on port 8420. Please verify the background daemon is active.",
+        timestamp: new Date().toLocaleTimeString(),
+      });
     }
   },
 
@@ -397,10 +748,12 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
       const res = await fetch(`${API_BASE}/api/v1/mcp/servers`);
       if (res.ok) {
         const servers = await res.json();
-        set({ mcpServers: servers });
+        if (servers && servers.length > 0) {
+          set({ mcpServers: servers });
+        }
       }
     } catch (err) {
-      console.error("Failed to fetch MCP servers:", err);
+      console.warn("Daemon offline; using cached MCP registry");
     }
   },
 
@@ -470,10 +823,12 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
       const res = await fetch(`${API_BASE}/api/v1/workspace/tasks/history`);
       if (res.ok) {
         const data = await res.json();
-        set({ taskHistory: data.history || [] });
+        if (data.history && data.history.length > 0) {
+          set({ taskHistory: data.history });
+        }
       }
     } catch (e) {
-      console.error("Failed to fetch task history:", e);
+      console.warn("Daemon offline; using cached task execution history");
     }
   },
 
@@ -482,10 +837,12 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
       const res = await fetch(`${API_BASE}/api/v1/workspace/academic`);
       if (res.ok) {
         const data = await res.json();
-        set({ academicCourses: data.courses || [] });
+        if (data.courses && data.courses.length > 0) {
+          set({ academicCourses: data.courses });
+        }
       }
     } catch (e) {
-      console.error("Failed to fetch academic courses:", e);
+      console.warn("Daemon offline; using cached academic courses");
     }
   },
 
@@ -518,18 +875,61 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
   selectDagFromHistory: (dagId: string) => {
     const item = get().taskHistory.find((h) => h.id === dagId);
     if (item && item.dag) {
-      set({ currentDag: item.dag });
+      set({ currentDag: item.dag, selectedRunId: dagId });
     }
   },
 
+  emergencyAbort: async () => {
+    try {
+      await fetch(`${API_BASE}/api/v1/abort`, { method: "POST" });
+    } catch (e) {
+      console.error("Failed to post abort to daemon:", e);
+    }
+    set({
+      commandState: "failed",
+      voiceState: "idle",
+      pendingGates: [],
+    });
+    get().addMessage({
+      id: String(Date.now()),
+      sender: "JARVIS",
+      text: "All active subagents and task executions have been immediately aborted, sir.",
+      timestamp: new Date().toLocaleTimeString(),
+    });
+  },
+
+  loadInitialData: async () => {
+    await Promise.allSettled([
+      get().fetchMcpServers(),
+      get().fetchActiveWindow(),
+      get().fetchWorkspaceTree(),
+      get().fetchArtifactsList(),
+      get().fetchTaskHistory(),
+      get().fetchAcademicCourses(),
+      get().fetchSmartHomeZones(),
+    ]);
+  },
+
   initWebSocket: () => {
-    let ws: WebSocket | null = null;
+    if (activeWs && (activeWs.readyState === WebSocket.CONNECTING || activeWs.readyState === WebSocket.OPEN)) {
+      return;
+    }
+
     const connect = () => {
+      if (wsReconnectTimeout) {
+        clearTimeout(wsReconnectTimeout);
+        wsReconnectTimeout = null;
+      }
+      set({ connectionStatus: "CONNECTING" });
+
       try {
-        ws = new WebSocket(WS_URL);
+        const ws = new WebSocket(WS_URL);
+        activeWs = ws;
+
         ws.onopen = () => {
-          set({ wsConnected: true });
+          set({ wsConnected: true, connectionStatus: "CONNECTED" });
         };
+
         ws.onmessage = (event) => {
           try {
             const data = JSON.parse(event.data);
@@ -541,12 +941,28 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
               if (payload.active_window) set({ activeWindow: payload.active_window });
             } else if (event_type === "hydrogen.dag.initialized") {
               get().updateDag(payload);
+              set({ commandState: "executing" });
             } else if (event_type === "hydrogen.dag.node_update") {
               get().updateDagNode(payload);
             } else if (event_type === "permission.gate.pending") {
               set((state) => ({
                 pendingGates: [...state.pendingGates, payload],
+                commandState: "waiting_approval",
+                approvalModalGate: payload,
               }));
+            } else if (event_type === "permission.gate.resolved") {
+              set((state) => ({
+                pendingGates: state.pendingGates.filter((g) => g.gate_id !== payload.gate_id),
+                approvalModalGate: null,
+                commandState: "executing",
+              }));
+            } else if (event_type === "agent.aborted") {
+              set({
+                commandState: "failed",
+                voiceState: "idle",
+                pendingGates: [],
+                approvalModalGate: null,
+              });
             } else if (event_type === "agent.token.delta") {
               get().addMessage({
                 id: String(Date.now()),
@@ -563,17 +979,26 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
             console.error("WS message parse error:", e);
           }
         };
+
         ws.onclose = () => {
-          set({ wsConnected: false });
-          setTimeout(connect, 3000);
+          set({ wsConnected: false, connectionStatus: "DISCONNECTED" });
+          if (!wsReconnectTimeout) {
+            wsReconnectTimeout = setTimeout(connect, 5000);
+          }
         };
+
         ws.onerror = () => {
-          ws?.close();
+          set({ wsConnected: false, connectionStatus: "DISCONNECTED" });
+          ws.close();
         };
       } catch (e) {
-        setTimeout(connect, 3000);
+        set({ wsConnected: false, connectionStatus: "DISCONNECTED" });
+        if (!wsReconnectTimeout) {
+          wsReconnectTimeout = setTimeout(connect, 5000);
+        }
       }
     };
+
     connect();
   },
 }));

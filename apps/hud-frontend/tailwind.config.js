@@ -29,6 +29,25 @@ module.exports = {
           tier1: "oklch(0.64 0.16 240)",
           tier2: "oklch(0.72 0.16 70)",
           tier3: "oklch(0.62 0.22 25)",
+          orange: {
+            DEFAULT: "#FF8A3D",
+            dim: "rgba(255, 138, 61, 0.15)",
+            border: "rgba(255, 138, 61, 0.35)",
+          },
+          green: {
+            DEFAULT: "#34D399",
+            dim: "rgba(52, 211, 153, 0.15)",
+          },
+          amber: {
+            DEFAULT: "#FBBF24",
+            dim: "rgba(251, 191, 36, 0.15)",
+          },
+          red: {
+            DEFAULT: "#FB7185",
+            dim: "rgba(251, 113, 133, 0.15)",
+          },
+          textPrimary: "#E7EDF5",
+          textMuted: "#91A0B2",
         },
       },
       fontFamily: {

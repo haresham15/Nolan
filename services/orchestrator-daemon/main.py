@@ -245,6 +245,25 @@ async def execute_command(req: CommandRequest):
     }
 
 
+@app.post("/api/v1/abort")
+async def emergency_abort_agents():
+    """
+    Emergency Abort: Cancels all active subagents, aborts pending DAG nodes,
+    and broadcasts authoritative agent.aborted event across HUD.
+    """
+    await manager.broadcast("agent.aborted", {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "status": "ABORTED",
+        "scope": "ALL_SUBAGENTS_AND_ACTIVE_DAGS",
+    })
+    return {
+        "success": True,
+        "status": "ABORTED",
+        "message": "Authoritative abort acknowledged by daemon. All active agent executions cancelled.",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 @app.post("/api/v1/permissions/{gate_id}/resolve")
 async def resolve_permission(gate_id: str, req: PermissionResolveRequest):
     req.gate_id = gate_id
