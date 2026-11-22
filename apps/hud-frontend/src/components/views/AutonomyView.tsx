@@ -61,9 +61,23 @@ export function AutonomyView() {
   const [triggerType, setTriggerType] = useState<HookRuleItem["trigger_type"]>("EVENT");
   const [triggerValue, setTriggerValue] = useState("github.workflow.failed");
   const [actionType, setActionType] = useState<HookRuleItem["action_type"]>("NOTIFY");
+  const [protocolId, setProtocolId] = useState("PROTOCOL_01_MORNING_BOOT");
   const [severity, setSeverity] = useState<HookRuleItem["severity"]>("HIGH");
   const [cooldownSec, setCooldownSec] = useState(300);
   const [onlyWhenAway, setOnlyWhenAway] = useState(true);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const handleTriggerTypeChange = (nextType: HookRuleItem["trigger_type"]) => {
+    setTriggerType(nextType);
+    const defaults: Record<HookRuleItem["trigger_type"], string> = {
+      EVENT: "github.workflow.failed",
+      CRON: "0 8 * * 1-5",
+      INTERVAL: "300",
+      WEBHOOK: "custom",
+      PRESENCE: "AWAY",
+    };
+    setTriggerValue(defaults[nextType]);
+  };
 
   const openCreateModal = () => {
     dialogRef.current?.showModal();
@@ -93,7 +107,9 @@ export function AutonomyView() {
         ? { reason_template: hookDesc || hookName }
         : actionType === "DAG_COMMAND"
           ? { prompt_template: hookDesc || hookName }
-          : { title: hookName, message_template: hookDesc || "Autonomous hook triggered." };
+          : actionType === "PROTOCOL"
+            ? { protocol_id: protocolId }
+            : { title: hookName, message_template: hookDesc || "Autonomous hook triggered." };
 
     const ok = await createHook({
       name: hookName.trim(),
@@ -118,14 +134,19 @@ export function AutonomyView() {
   const handleTestCall = async () => {
     setCalling(true);
     setCallFeedback(null);
-    const res = await triggerVoiceCall(callReason);
-    setCalling(false);
-    if (res?.simulated) {
-      setCallFeedback("Simulated call logged (set TWILIO_* & JARVIS_PUBLIC_URL in DPAPI vault for live PSTN).");
-    } else if (res?.success) {
-      setCallFeedback(`Outbound Twilio + Gemini 3.8 Live call ringing (${res.call_id}).`);
-    } else {
-      setCallFeedback(res?.error || "Unable to initiate outbound call.");
+    try {
+      const res = await triggerVoiceCall(callReason);
+      if (res?.simulated) {
+        setCallFeedback("Simulated call logged (set TWILIO_* & JARVIS_PUBLIC_URL in DPAPI vault for live PSTN).");
+      } else if (res?.success) {
+        setCallFeedback(`Outbound Twilio + Gemini 3.8 Live call ringing (${res.call_id}).`);
+      } else {
+        setCallFeedback(res?.error || "Unable to initiate outbound call.");
+      }
+    } catch (err) {
+      setCallFeedback(`Call request failed: ${String(err)}`);
+    } finally {
+      setCalling(false);
     }
   };
 
@@ -465,14 +486,27 @@ export function AutonomyView() {
                       onChange={(e) => toggleHook(hook.id, e.target.checked)}
                     />
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => deleteHook(hook.id)}
-                    className="p-1.5 rounded-lg text-neutral-500 hover:text-red-400 hover:bg-red-500/10 transition-colors"
-                    aria-label={`Delete hook ${hook.name}`}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
+                  {confirmDeleteId === hook.id ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        deleteHook(hook.id);
+                        setConfirmDeleteId(null);
+                      }}
+                      className="px-2 py-1 rounded-lg bg-red-500/20 border border-red-500/50 text-[11px] font-mono text-red-300 hover:bg-red-500/30 transition-colors"
+                    >
+                      Confirm?
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(hook.id)}
+                      className="p-1.5 rounded-lg text-neutral-500 hover:text-red-400 hover:bg-red-500/10 transition-colors"
+                      aria-label={`Delete hook ${hook.name}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
               </div>
             ))
@@ -643,7 +677,7 @@ export function AutonomyView() {
               <select
                 id="hook-trigger"
                 value={triggerType}
-                onChange={(e) => setTriggerType(e.target.value as HookRuleItem["trigger_type"])}
+                onChange={(e) => handleTriggerTypeChange(e.target.value as HookRuleItem["trigger_type"])}
                 className="w-full px-3 py-2 rounded-lg bg-jarvis-surface border border-jarvis-border text-sm text-neutral-100"
               >
                 <option value="EVENT">EVENT</option>
@@ -717,6 +751,29 @@ export function AutonomyView() {
               />
             </div>
           </div>
+
+          {actionType === "PROTOCOL" && (
+            <div className="space-y-1">
+              <label htmlFor="hook-protocol" className="text-xs font-mono text-neutral-400">
+                Target Protocol
+              </label>
+              <select
+                id="hook-protocol"
+                value={protocolId}
+                onChange={(e) => setProtocolId(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg bg-jarvis-surface border border-jarvis-border text-sm font-mono text-neutral-100"
+              >
+                <option value="PROTOCOL_01_MORNING_BOOT">PROTOCOL_01_MORNING_BOOT</option>
+                <option value="PROTOCOL_02_DEEP_SPRINT">PROTOCOL_02_DEEP_SPRINT</option>
+                <option value="PROTOCOL_03_ACADEMIC_ATTACK">PROTOCOL_03_ACADEMIC_ATTACK</option>
+                <option value="PROTOCOL_04_PRE_CLASS_ALERT">PROTOCOL_04_PRE_CLASS_ALERT</option>
+                <option value="PROTOCOL_05_DAVINCI_BUILD_WATCH">PROTOCOL_05_DAVINCI_BUILD_WATCH</option>
+                <option value="PROTOCOL_06_SIRI_DESK_PREWARM">PROTOCOL_06_SIRI_DESK_PREWARM</option>
+                <option value="PROTOCOL_07_CONTEXT_SWITCH">PROTOCOL_07_CONTEXT_SWITCH</option>
+                <option value="PROTOCOL_08_NIGHT_SHUTDOWN">PROTOCOL_08_NIGHT_SHUTDOWN</option>
+              </select>
+            </div>
+          )}
 
           <label className="flex items-center justify-between p-3 rounded-lg bg-jarvis-surface/70 border border-jarvis-border/60 text-xs text-neutral-300 cursor-pointer">
             <span>Only fire when I am AWAY or IDLE</span>

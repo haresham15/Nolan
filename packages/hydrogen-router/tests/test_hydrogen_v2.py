@@ -35,6 +35,24 @@ def test_semantic_cache_exact_and_fuzzy_with_guardrails():
     negated = cache.check("do not explain how tcp three way handshake works")
     assert negated is None
 
+    # Guardrail: Stage-0 exact route MUST NOT fire on negated command
+    assert cache.check("don't turn lights off") is None
+    assert cache.check("do not pause music") is None
+
+    # Guardrail: word-boundary check so "know" doesn't trigger temporal "now"
+    assert SemanticVectorCache._is_fuzzy_cacheable("do you know how tcp works") is True
+
+
+def test_system_domain_routes_to_hydrogen_and_compress_preserves_indent():
+    router = HydrogenRouter()
+    sys_dag = router.decompose_into_dag("check cpu memory and disk status", "s-sys")
+    assert len(sys_dag.nodes) == 1
+    assert sys_dag.nodes[0].model_target == ModelTarget.HYDROGEN
+
+    py_src = "def foo():\n    x = 1\n    return x\n"
+    compressed = router.compress_context(py_src)
+    assert "    x = 1" in compressed
+
 
 def test_typescript_multiline_interface_slicing_and_diff_compression():
     ts_code = """

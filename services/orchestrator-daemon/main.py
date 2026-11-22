@@ -23,6 +23,8 @@ import asyncio
 import base64
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+import hmac
+import html
 import json
 import secrets
 from typing import Any, Dict, List, Optional
@@ -314,22 +316,40 @@ PUBLIC_TUNNEL_ALLOWED_PREFIXES = (
 )
 
 
+def _is_forwarded_headers(headers: Any) -> bool:
+    return bool(
+        headers.get("cf-connecting-ip")
+        or headers.get("x-forwarded-host")
+        or headers.get("x-forwarded-for")
+    )
+
+
+def _has_valid_bearer(headers: Any) -> bool:
+    expected_bearer = keyring_bridge.get_secret("JARVIS_API_BEARER_TOKEN")
+    auth_header = headers.get("authorization", "")
+    if not expected_bearer or not auth_header.startswith("Bearer "):
+        return False
+    return hmac.compare_digest(auth_header[7:], expected_bearer)
+
+
+def _effective_public_url(request: Request) -> str:
+    public_raw = keyring_bridge.get_secret("JARVIS_PUBLIC_URL")
+    if public_raw and _is_forwarded_headers(request.headers):
+        host = public_raw.replace("https://", "").replace("http://", "").rstrip("/")
+        q = f"?{request.url.query}" if request.url.query else ""
+        return f"https://{host}{request.url.path}{q}"
+    return str(request.url)
+
+
 @app.middleware("http")
 async def ingress_guard_middleware(request: Request, call_next):
     """
     Blocks private admin/credential/command endpoints if traffic arrives via a public
     reverse tunnel (Cloudflare Tunnel / Tailscale Funnel) without a valid bearer token.
     """
-    is_forwarded = bool(
-        request.headers.get("cf-connecting-ip")
-        or request.headers.get("x-forwarded-host")
-        or request.headers.get("x-forwarded-for")
-    )
     path = request.url.path
-    if is_forwarded and not any(path.startswith(p) for p in PUBLIC_TUNNEL_ALLOWED_PREFIXES):
-        expected_bearer = keyring_bridge.get_secret("JARVIS_API_BEARER_TOKEN")
-        auth_header = request.headers.get("authorization", "")
-        if not expected_bearer or auth_header != f"Bearer {expected_bearer}":
+    if _is_forwarded_headers(request.headers) and not any(path.startswith(p) for p in PUBLIC_TUNNEL_ALLOWED_PREFIXES):
+        if not _has_valid_bearer(request.headers):
             return JSONResponse(
                 status_code=403,
                 content={"detail": "Forbidden over public tunnel ingress. Use signed webhook endpoints or valid Bearer token."},
@@ -354,31 +374,39 @@ async def health_check():
 
 @app.websocket("/ws/hud")
 async def hud_websocket_endpoint(websocket: WebSocket):
+    if _is_forwarded_headers(websocket.headers) and not _has_valid_bearer(websocket.headers):
+        await websocket.close(code=1008, reason="Forbidden over public tunnel ingress")
+        return
     await manager.connect(websocket)
     budget = await db.run(db.get_token_budget_summary)
-    await websocket.send_json({
-        "event_type": "handshake.ready",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "payload": {
-            "persona": "J.A.R.V.I.S. 2.0.0",
-            "mcp_servers": mcp_pool.list_servers(),
-            "lighting": active_lighting.model_dump(),
-            "pending_gates": [g.model_dump(mode="json") for g in permission_engine.pending_gates.values()],
-            "active_window": window_tracker.get_active_window(),
-            "presence": presence_monitor.snapshot(),
-            "hooks": hook_engine.list_hooks(),
-            "watchers": watcher_supervisor.list_statuses(),
-            "token_budget": budget,
-            "autonomy_paused": hook_engine.global_paused,
-        },
-    })
     try:
+        await websocket.send_json({
+            "event_type": "handshake.ready",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "payload": {
+                "persona": "J.A.R.V.I.S. 2.0.0",
+                "mcp_servers": mcp_pool.list_servers(),
+                "lighting": active_lighting.model_dump(),
+                "pending_gates": [g.model_dump(mode="json") for g in permission_engine.pending_gates.values()],
+                "active_window": window_tracker.get_active_window(),
+                "presence": presence_monitor.snapshot(),
+                "hooks": hook_engine.list_hooks(),
+                "watchers": watcher_supervisor.list_statuses(),
+                "token_budget": budget,
+                "autonomy_paused": hook_engine.global_paused,
+            },
+        })
         while True:
             data = await websocket.receive_text()
-            msg = json.loads(data)
-            if msg.get("action") == "ping":
+            try:
+                msg = json.loads(data)
+            except Exception:
+                continue
+            if isinstance(msg, dict) and msg.get("action") == "ping":
                 await websocket.send_json({"event_type": "pong", "timestamp": datetime.now(timezone.utc).isoformat()})
     except WebSocketDisconnect:
+        pass
+    finally:
         manager.disconnect(websocket)
 
 
@@ -442,7 +470,7 @@ async def siri_webhook(request: Request, x_siri_signature: Optional[str] = Heade
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON payload.")
 
-    is_forwarded = bool(request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-host"))
+    is_forwarded = _is_forwarded_headers(request.headers)
     has_secret = bool(keyring_bridge.get_secret("SIRI_HMAC_SECRET"))
     siri_bridge = mcp_pool.bridges["siri_bridge"]
     sig_valid = siri_bridge.verify_signature(raw_body, x_siri_signature or "")
@@ -573,7 +601,7 @@ async def inbound_hook_webhook(
 ):
     raw_body = await request.body()
     sig = x_jarvis_signature or x_hub_signature_256
-    is_forwarded = bool(request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-host"))
+    is_forwarded = _is_forwarded_headers(request.headers)
     has_secret = bool(keyring_bridge.get_secret("GITHUB_WEBHOOK_SECRET") or keyring_bridge.get_secret("SIRI_HMAC_SECRET"))
 
     if (is_forwarded or has_secret) and not hook_engine.verify_webhook_signature(hook_id, raw_body, sig):
@@ -662,13 +690,14 @@ async def twilio_outbound_twiml(call_id: str, token: Optional[str] = None):
 @app.post("/api/v1/voice/twilio/inbound")
 async def twilio_inbound_call(request: Request, x_twilio_signature: Optional[str] = Header(None)):
     form = dict(await request.form())
-    if keyring_bridge.get_secret("TWILIO_AUTH_TOKEN"):
-        if not call_bridge.verify_twilio_signature(str(request.url), form, x_twilio_signature):
-            raise HTTPException(status_code=403, detail="Invalid X-Twilio-Signature.")
+    has_auth_token = bool(keyring_bridge.get_secret("TWILIO_AUTH_TOKEN"))
+    if has_auth_token or _is_forwarded_headers(request.headers):
+        if not has_auth_token or not call_bridge.verify_twilio_signature(_effective_public_url(request), form, x_twilio_signature):
+            raise HTTPException(status_code=403, detail="Invalid or unconfigured X-Twilio-Signature.")
 
-    caller = str(form.get("From", ""))
+    caller = str(form.get("From", "")).strip()
     allowed_user = keyring_bridge.get_secret("USER_PHONE_NUMBER")
-    if allowed_user and caller and caller != allowed_user:
+    if allowed_user and (not caller or caller != allowed_user):
         reject_xml = '<?xml version="1.0" encoding="UTF-8"?><Response><Say>Unauthorized caller. Goodbye.</Say><Hangup/></Response>'
         return Response(content=reject_xml, media_type="application/xml")
 
@@ -692,9 +721,15 @@ async def twilio_inbound_call(request: Request, x_twilio_signature: Optional[str
 @app.post("/api/v1/comms/twilio/sms")
 async def twilio_inbound_sms(request: Request, x_twilio_signature: Optional[str] = Header(None)):
     form = dict(await request.form())
-    if keyring_bridge.get_secret("TWILIO_AUTH_TOKEN"):
-        if not call_bridge.verify_twilio_signature(str(request.url), form, x_twilio_signature):
-            raise HTTPException(status_code=403, detail="Invalid X-Twilio-Signature.")
+    has_auth_token = bool(keyring_bridge.get_secret("TWILIO_AUTH_TOKEN"))
+    if has_auth_token or _is_forwarded_headers(request.headers):
+        if not has_auth_token or not call_bridge.verify_twilio_signature(_effective_public_url(request), form, x_twilio_signature):
+            raise HTTPException(status_code=403, detail="Invalid or unconfigured X-Twilio-Signature.")
+
+    sender = str(form.get("From", "")).strip()
+    allowed_user = keyring_bridge.get_secret("USER_PHONE_NUMBER")
+    if allowed_user and (not sender or sender != allowed_user):
+        raise HTTPException(status_code=403, detail="Unauthorized SMS sender.")
 
     body = str(form.get("Body", "")).strip()
     parts = body.split()
@@ -708,14 +743,15 @@ async def twilio_inbound_sms(request: Request, x_twilio_signature: Optional[str]
         res = await _run_command_internal(body, input_mode="TEXT", source="SMS")
         reply = str(res.get("voice_response", "Executed."))
 
-    xml = f'<?xml version="1.0" encoding="UTF-8"?><Response><Message>{reply[:300]}</Message></Response>'
+    safe_reply = html.escape(reply[:300])
+    xml = f'<?xml version="1.0" encoding="UTF-8"?><Response><Message>{safe_reply}</Message></Response>'
     return Response(content=xml, media_type="application/xml")
 
 
 @app.websocket("/ws/twilio/media/{call_id}")
 async def twilio_media_stream_ws(websocket: WebSocket, call_id: str, token: Optional[str] = None):
-    if not call_bridge.validate_stream_token(call_id, token):
-        await websocket.close(code=1008, reason="Unauthorized stream token")
+    if not call_bridge.consume_stream_token(call_id, token):
+        await websocket.close(code=1008, reason="Unauthorized or expired stream token")
         return
     await call_bridge.handle_twilio_media_stream(websocket, call_id)
 

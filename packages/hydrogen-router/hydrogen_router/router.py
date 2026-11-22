@@ -113,8 +113,9 @@ class SemanticVectorCache:
         words = set(re.findall(r"[a-z']+", low))
         if words & NEGATION_TOKENS:
             return False
-        if any(td in low for td in TEMPORAL_DEICTICS):
-            return False
+        for td in TEMPORAL_DEICTICS:
+            if re.search(rf"\b{re.escape(td)}\b", low):
+                return False
         if HIGH_ENTROPY_PAT.search(low):
             return False
         return True
@@ -146,12 +147,14 @@ class SemanticVectorCache:
 
     def check(self, prompt: str, namespace: str = "default") -> Optional[Dict[str, Any]]:
         cleaned = prompt.strip().lower()
-        # Stage 0: Built-in deterministic fast routes
-        for key, val in self._exact_routes.items():
-            if key in cleaned:
-                self.hits += 1
-                self.tokens_saved += 250
-                return val
+        words = set(re.findall(r"[a-z']+", cleaned))
+        # Stage 0: Built-in deterministic fast routes (guarded against negation flips!)
+        if not (words & NEGATION_TOKENS):
+            for key, val in self._exact_routes.items():
+                if re.search(rf"\b{re.escape(key)}\b", cleaned):
+                    self.hits += 1
+                    self.tokens_saved += 250
+                    return val
 
         now = time.time()
         # Evict expired entries lazily
@@ -270,19 +273,22 @@ class HydrogenRouter:
                 "latency_ms": round((time.perf_counter() - start) * 1000, 2),
             }
 
-        is_academic = any(k in prompt_lower for k in [
+        def _has_any(terms: List[str]) -> bool:
+            return any(re.search(rf"\b{re.escape(t)}\b", prompt_lower) for t in terms)
+
+        is_academic = _has_any([
             "canvas", "syllabus", "essay", "rubric", "reading", "course", "assignment", "quiz", "homework"
         ])
-        is_engineering = any(k in prompt_lower for k in [
-            "code", "refactor", "bug", "implement", "fastapi", "tauri", "next.js", "pr", "github", "test", "schema", "component", "hook"
+        is_engineering = _has_any([
+            "code", "refactor", "bug", "implement", "fastapi", "tauri", "next.js", "pr", "github", "test", "tests", "schema", "component", "hook", "typescript"
         ])
-        is_iot = any(k in prompt_lower for k in [
-            "light", "brightness", "kelvin", "scene", "desk", "room", "temperature", "plug", "fan", "audio output"
+        is_iot = _has_any([
+            "light", "lights", "brightness", "kelvin", "scene", "desk", "room", "temperature", "plug", "fan", "audio output"
         ])
-        is_autonomy = any(k in prompt_lower for k in [
+        is_autonomy = _has_any([
             "notify", "call me", "phone call", "schedule", "cron", "briefing", "inbox", "triage", "watcher", "away mode", "alert me"
         ])
-        is_system = any(k in prompt_lower for k in [
+        is_system = _has_any([
             "kill", "port", "docker", "status", "vram", "cpu", "memory", "battery", "disk"
         ])
 
@@ -424,31 +430,55 @@ class HydrogenRouter:
                 graph.nodes.extend([node_argon, node_claude, node_flash, node_gate])
 
         elif domain == "academic":
-            node_gemini = DagTaskNode(
-                node_id="acad_01_gemini",
-                title="Reading & Rubric Grounding (Gemini Pro)",
-                model_target=ModelTarget.GEMINI_PRO,
-                dependencies=[],
-                permission_tier=PermissionTier.TIER_0_SAFE,
-                input_payload={"task": "context_synthesis", "prompt": prompt, "capabilities": caps},
+            if triage.get("budget_degraded"):
+                graph.nodes.append(
+                    DagTaskNode(
+                        node_id="acad_budget_01",
+                        title="Budget-Constrained Academic Summary (Gemini Flash)",
+                        model_target=ModelTarget.AGY_FLASH,
+                        dependencies=[],
+                        permission_tier=PermissionTier.TIER_0_SAFE,
+                        input_payload={"task": "budget_academic_summary", "prompt": prompt, "capabilities": caps},
+                    )
+                )
+            else:
+                node_gemini = DagTaskNode(
+                    node_id="acad_01_gemini",
+                    title="Reading & Rubric Grounding (Gemini Pro)",
+                    model_target=ModelTarget.GEMINI_PRO,
+                    dependencies=[],
+                    permission_tier=PermissionTier.TIER_0_SAFE,
+                    input_payload={"task": "context_synthesis", "prompt": prompt, "capabilities": caps},
+                )
+                node_chatgpt = DagTaskNode(
+                    node_id="acad_02_chatgpt",
+                    title="Outline & Analytical Angle (ChatGPT)",
+                    model_target=ModelTarget.CHATGPT,
+                    dependencies=[],
+                    permission_tier=PermissionTier.TIER_0_SAFE,
+                    input_payload={"task": "structural_outline", "prompt": prompt, "capabilities": caps},
+                )
+                node_merge = DagTaskNode(
+                    node_id="acad_03_synthesis",
+                    title="Cross-Verification & Unified Synthesis (Hydrogen)",
+                    model_target=ModelTarget.HYDROGEN,
+                    dependencies=["acad_01_gemini", "acad_02_chatgpt"],
+                    permission_tier=PermissionTier.TIER_0_SAFE,
+                    input_payload={"task": "merge_and_verify"},
+                )
+                graph.nodes.extend([node_gemini, node_chatgpt, node_merge])
+
+        elif domain == "system":
+            graph.nodes.append(
+                DagTaskNode(
+                    node_id="sys_01_inspect",
+                    title="Local System & Telemetry Inspection (Hydrogen)",
+                    model_target=ModelTarget.HYDROGEN,
+                    dependencies=[],
+                    permission_tier=PermissionTier.TIER_0_SAFE,
+                    input_payload={"prompt": prompt, "domain": "system", "capabilities": caps},
+                )
             )
-            node_chatgpt = DagTaskNode(
-                node_id="acad_02_chatgpt",
-                title="Outline & Analytical Angle (ChatGPT)",
-                model_target=ModelTarget.CHATGPT,
-                dependencies=[],
-                permission_tier=PermissionTier.TIER_0_SAFE,
-                input_payload={"task": "structural_outline", "prompt": prompt, "capabilities": caps},
-            )
-            node_merge = DagTaskNode(
-                node_id="acad_03_synthesis",
-                title="Cross-Verification & Unified Synthesis (Hydrogen)",
-                model_target=ModelTarget.HYDROGEN,
-                dependencies=["acad_01_gemini", "acad_02_chatgpt"],
-                permission_tier=PermissionTier.TIER_0_SAFE,
-                input_payload={"task": "merge_and_verify"},
-            )
-            graph.nodes.extend([node_gemini, node_chatgpt, node_merge])
 
         elif domain == "autonomy":
             node_auto = DagTaskNode(
@@ -510,7 +540,8 @@ class HydrogenRouter:
         elif "diff --git " in text:
             text = ast_slicer.compress_diff(text, max_chars=max_chars)
 
-        lines = [line.strip() for line in text.split("\n") if line.strip()]
+        # Preserve leading indentation so Python/YAML/code blocks remain syntactically valid
+        lines = [line.rstrip() for line in text.split("\n") if line.strip()]
         condensed = "\n".join(lines)
         if len(condensed) > max_chars:
             return condensed[:max_chars] + "\n...[Context compressed by Hydrogen]..."

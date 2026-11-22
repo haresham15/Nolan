@@ -189,6 +189,39 @@ def test_ingress_guard_blocks_private_routes_over_public_tunnel():
     )
     assert bad_hook.status_code == 401
 
+    # Forwarded Twilio inbound/SMS request fails closed with 403 when TWILIO_AUTH_TOKEN is unset or invalid
+    bad_tw = client.post(
+        "/api/v1/voice/twilio/inbound",
+        data={"From": "+15550001111"},
+        headers={"CF-Connecting-IP": "1.2.3.4"},
+    )
+    assert bad_tw.status_code == 403
+
+    bad_sms = client.post(
+        "/api/v1/comms/twilio/sms",
+        data={"From": "+15550001111", "Body": "APPROVE fake"},
+        headers={"CF-Connecting-IP": "1.2.3.4"},
+    )
+    assert bad_sms.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_mcp_tool_hook_enforces_permission_gate():
+    bus = EventBus()
+    pres = PresenceMonitor(bus=bus)
+    engine = HookEngine(bus=bus, presence=pres)
+    rule = HookRule(
+        id="test-mcp-tier2",
+        name="Attempt Git Push Hook",
+        trigger_type=HookTriggerType.EVENT,
+        trigger_config={"topic": "test.push"},
+        action_type=HookActionType.MCP_TOOL,
+        action_config={"server": "mcp-devtools", "tool": "git_push", "arguments": {}},
+        max_tier=PermissionTier.TIER_1_SOFT,
+    )
+    res = await engine.execute_hook(rule, "test.push", {}, bypass_guards=True)
+    assert res["status"] == "PAUSED_AT_GATE"
+
 
 def test_autonomy_endpoints_lifecycle():
     status = client.get("/api/v1/autonomy/status")

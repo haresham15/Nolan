@@ -1,8 +1,8 @@
 {
-  "shortcut_name": "Ask Jarvis",
-  "description": "Voice-triggered desktop AI orchestration and smart-home command bridge for J.A.R.V.I.S.",
-  "invocation_phrase": "Hey Siri, Ask Jarvis",
-  "version": "1.0.0",
+  "shortcut_name": "Ask Nolan",
+  "description": "Voice-triggered desktop AI orchestration and smart-home command bridge for N.O.L.A.N.",
+  "invocation_phrase": "Hey Siri, Ask Nolan",
+  "version": "2.0.0",
   "target_endpoint": "http://127.0.0.1:8420/api/v1/siri/webhook",
   "auth_type": "HMAC-SHA256",
   "workflow_steps": [
@@ -10,7 +10,7 @@
       "step": 1,
       "action": "DictateText",
       "parameters": {
-        "prompt": "What would you like Jarvis to do, sir?",
+        "prompt": "What would you like Nolan to do, Nunu?",
         "language": "en-US"
       },
       "output_variable": "voice_transcript"

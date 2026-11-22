@@ -147,6 +147,9 @@ async def test_twilio_gemini_live_bridge_barge_in_and_voice_gate_approval():
     token = bridge.register_call_context("call-test-1", "OUTBOUND", "PR approval needed")
     assert bridge.validate_stream_token("call-test-1", token) is True
     assert bridge.validate_stream_token("call-test-1", "wrong-token") is False
+    # One-time stream token cannot be replayed after consumption
+    assert bridge.consume_stream_token("call-test-1", token) is True
+    assert bridge.consume_stream_token("call-test-1", token) is False
 
     sample_ulaw_b64 = base64.b64encode(b"\xff" * 160).decode("ascii")
     ws = _FakeWebSocket([

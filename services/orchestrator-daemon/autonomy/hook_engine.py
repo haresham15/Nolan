@@ -37,6 +37,7 @@ from contracts.schemas import (
 from database.db import db
 from mcp.client_pool import mcp_pool
 from protocols.protocol_engine import protocol_engine
+from security import permission_engine
 from security.keyring_bridge import keyring_bridge
 from .event_bus import EventBus, event_bus
 from .presence import PresenceMonitor, presence_monitor
@@ -185,28 +186,31 @@ def _extract_field(payload: Dict[str, Any], dotted_key: str) -> Any:
 
 
 def evaluate_condition(condition: Dict[str, Any], payload: Dict[str, Any]) -> bool:
-    """Safe, declarative predicate evaluator (no eval). Supports eq, ne, gt, gte, lt, lte, in, contains."""
+    """Safe, declarative predicate evaluator (no eval). Handles type mismatches without raising."""
     if not condition:
         return True
     for key, rule in condition.items():
         val = _extract_field(payload, key)
         if isinstance(rule, dict):
             for op, expected in rule.items():
-                if op == "eq" and val != expected:
-                    return False
-                elif op == "ne" and val == expected:
-                    return False
-                elif op == "gt" and not (val is not None and val > expected):
-                    return False
-                elif op == "gte" and not (val is not None and val >= expected):
-                    return False
-                elif op == "lt" and not (val is not None and val < expected):
-                    return False
-                elif op == "lte" and not (val is not None and val <= expected):
-                    return False
-                elif op == "in" and val not in expected:
-                    return False
-                elif op == "contains" and (val is None or str(expected) not in str(val)):
+                try:
+                    if op == "eq" and val != expected:
+                        return False
+                    elif op == "ne" and val == expected:
+                        return False
+                    elif op == "gt" and not (val is not None and val > expected):
+                        return False
+                    elif op == "gte" and not (val is not None and val >= expected):
+                        return False
+                    elif op == "lt" and not (val is not None and val < expected):
+                        return False
+                    elif op == "lte" and not (val is not None and val <= expected):
+                        return False
+                    elif op == "in" and val not in expected:
+                        return False
+                    elif op == "contains" and (val is None or str(expected) not in str(val)):
+                        return False
+                except TypeError:
                     return False
         else:
             if val != rule:
@@ -236,6 +240,7 @@ class HookEngine:
         self._next_cron_run: Dict[str, float] = {}
         self._next_interval_run: Dict[str, float] = {}
         self._scheduler_task: Optional[asyncio.Task] = None
+        self._scheduled_tasks: set[asyncio.Task] = set()
         self._running = False
 
         # Injected runtime callbacks to avoid circular imports
@@ -300,6 +305,9 @@ class HookEngine:
         items = []
         for h in self._hooks.values():
             d = h.model_dump(mode="json")
+            # Never leak plaintext webhook secrets via REST or WebSocket
+            if isinstance(d.get("trigger_config"), dict) and "hmac_secret" in d["trigger_config"]:
+                d["trigger_config"] = {**d["trigger_config"], "hmac_secret": "__JARVIS_SECRET_REDACTED__"}
             snooze_rem = max(0, int(self._snoozed_until.get(h.id, 0) - now))
             d["snoozed_remaining_sec"] = snooze_rem
             items.append(d)
@@ -309,6 +317,12 @@ class HookEngine:
         # Safety invariant: autonomous hooks can never exceed TIER_2_AMBER; Tier 3 is forbidden for auto-hooks
         if rule.max_tier >= PermissionTier.TIER_3_CRITICAL:
             rule.max_tier = PermissionTier.TIER_2_AMBER
+        # Move any inline hmac_secret into Windows DPAPI vault instead of plaintext SQLite
+        if isinstance(rule.trigger_config, dict) and rule.trigger_config.get("hmac_secret"):
+            secret_val = str(rule.trigger_config.pop("hmac_secret"))
+            vault_key = f"HOOK_HMAC_{rule.id}"
+            keyring_bridge.set_secret(vault_key, secret_val)
+            rule.trigger_config["hmac_secret_key"] = vault_key
         db.upsert_hook(rule.model_dump(mode="json"))
         self._hooks[rule.id] = rule
         self._schedule_timer_for(rule, time.time())
@@ -336,17 +350,23 @@ class HookEngine:
         hook = self._hooks.get(hook_id)
         secret = None
         if hook:
-            secret = hook.trigger_config.get("hmac_secret")
+            vault_key = hook.trigger_config.get("hmac_secret_key")
+            if vault_key:
+                secret = keyring_bridge.get_secret(str(vault_key))
+            secret = secret or hook.trigger_config.get("hmac_secret")
         secret = secret or keyring_bridge.get_secret("GITHUB_WEBHOOK_SECRET") or keyring_bridge.get_secret("SIRI_HMAC_SECRET")
-        if not secret:
-            return False
-        if not signature_header:
+        if not secret or not signature_header:
             return False
         sig = signature_header.strip()
         if sig.startswith("sha256="):
             sig = sig[7:]
         expected = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
         return hmac.compare_digest(expected, sig)
+
+    def _spawn_scheduled(self, coro):
+        task = asyncio.create_task(coro)
+        self._scheduled_tasks.add(task)
+        task.add_done_callback(self._scheduled_tasks.discard)
 
     async def start(self):
         if self._running:
@@ -364,6 +384,12 @@ class HookEngine:
                 await self._scheduler_task
             except asyncio.CancelledError:
                 pass
+        for t in list(self._scheduled_tasks):
+            if not t.done():
+                t.cancel()
+        if self._scheduled_tasks:
+            await asyncio.gather(*self._scheduled_tasks, return_exceptions=True)
+        self._scheduled_tasks.clear()
 
     async def _scheduler_loop(self):
         while self._running:
@@ -374,11 +400,11 @@ class HookEngine:
                 if rule.trigger_type == HookTriggerType.CRON and hook_id in self._next_cron_run:
                     if now >= self._next_cron_run[hook_id]:
                         self._schedule_timer_for(rule, now + 1.0)
-                        asyncio.create_task(self.execute_hook(rule, f"cron.{hook_id}", {"scheduled_at": datetime.now(timezone.utc).isoformat()}))
+                        self._spawn_scheduled(self.execute_hook(rule, f"cron.{hook_id}", {"scheduled_at": datetime.now(timezone.utc).isoformat()}))
                 elif rule.trigger_type == HookTriggerType.INTERVAL and hook_id in self._next_interval_run:
                     if now >= self._next_interval_run[hook_id]:
                         self._schedule_timer_for(rule, now)
-                        asyncio.create_task(self.execute_hook(rule, f"interval.{hook_id}", {"tick_at": datetime.now(timezone.utc).isoformat()}))
+                        self._spawn_scheduled(self.execute_hook(rule, f"interval.{hook_id}", {"tick_at": datetime.now(timezone.utc).isoformat()}))
             await asyncio.sleep(1.0)
 
     async def _on_event(self, event: JarvisEvent):
@@ -455,8 +481,31 @@ class HookEngine:
                 server = cfg.get("server", "mcp-devtools")
                 tool = cfg.get("tool", "git_status")
                 args = cfg.get("arguments", {})
-                res = await mcp_pool.call_tool(server, tool, args)
-                output_summary = str(res.get("result", res))[:500]
+                action_tier = permission_engine.classify_action(server, tool, args)
+                cap = min(rule.max_tier, PermissionTier.TIER_1_SOFT)
+                if action_tier > cap:
+                    gate = permission_engine.create_gate(
+                        dag_id=f"HOOK:{rule.id}",
+                        tier=action_tier,
+                        mcp_server=server,
+                        tool_name=tool,
+                        payload=args,
+                        explanation=f"Autonomous hook '{rule.name}' attempted Tier-{int(action_tier)} tool '{tool}'.",
+                    )
+                    status = "PAUSED_AT_GATE"
+                    output_summary = f"Paused at Tier-{int(action_tier)} permission gate ({gate.gate_id})."
+                    if self._notify_fn:
+                        await self._notify_fn(
+                            title=f"Hook Approval Required: {rule.name}",
+                            body=gate.explanation,
+                            severity=NotificationSeverity.CRITICAL if action_tier >= PermissionTier.TIER_3_CRITICAL else NotificationSeverity.HIGH,
+                            source_hook_id=rule.id,
+                            gate_id=gate.gate_id,
+                            quiet_hours_bypass=rule.quiet_hours_bypass,
+                        )
+                else:
+                    res = await mcp_pool.call_tool(server, tool, args)
+                    output_summary = str(res.get("result", res))[:500]
 
             elif rule.action_type in (HookActionType.DAG_COMMAND, HookActionType.SKILL_RUN):
                 template = cfg.get("prompt_template") or cfg.get("skill") or rule.name

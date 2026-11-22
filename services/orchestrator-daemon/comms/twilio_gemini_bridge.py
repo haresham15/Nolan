@@ -11,6 +11,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import html
 import json
 import secrets
 import time
@@ -93,19 +94,27 @@ class TwilioGeminiCallBridge:
     def build_twiml(self, call_id: str, stream_token: str) -> str:
         host = self._public_host() or "127.0.0.1:8420"
         ws_scheme = "wss" if not host.startswith("127.0.0.1") and not host.startswith("localhost") else "ws"
-        stream_url = f"{ws_scheme}://{host}/ws/twilio/media/{call_id}?token={stream_token}"
+        safe_cid = html.escape(call_id, quote=True)
+        safe_url = html.escape(f"{ws_scheme}://{host}/ws/twilio/media/{call_id}?token={stream_token}", quote=True)
         return (
             '<?xml version="1.0" encoding="UTF-8"?>'
             "<Response>"
             "<Connect>"
-            f'<Stream url="{stream_url}">'
-            f'<Parameter name="call_id" value="{call_id}"/>'
+            f'<Stream url="{safe_url}">'
+            f'<Parameter name="call_id" value="{safe_cid}"/>'
             "</Stream>"
             "</Connect>"
             "</Response>"
         )
 
+    def _prune_stale_contexts(self):
+        now = time.monotonic()
+        stale = [cid for cid, c in self._call_contexts.items() if (now - c.get("created_mono", now)) > 600]
+        for cid in stale:
+            self._call_contexts.pop(cid, None)
+
     def register_call_context(self, call_id: str, direction: str, reason: str, metadata: Optional[Dict[str, Any]] = None) -> str:
+        self._prune_stale_contexts()
         token = secrets.token_urlsafe(24)
         self._call_contexts[call_id] = {
             "id": call_id,
@@ -113,6 +122,7 @@ class TwilioGeminiCallBridge:
             "reason": reason,
             "metadata": metadata or {},
             "stream_token": token,
+            "token_used": False,
             "created_mono": time.monotonic(),
             "transcript": [],
             "tools_invoked": [],
@@ -120,13 +130,19 @@ class TwilioGeminiCallBridge:
         return token
 
     def validate_stream_token(self, call_id: str, token: Optional[str]) -> bool:
+        self._prune_stale_contexts()
         ctx = self._call_contexts.get(call_id)
-        if not ctx or not token:
+        if not ctx or not token or ctx.get("token_used"):
             return False
-        # Token expires 10 minutes after call creation
         if (time.monotonic() - ctx["created_mono"]) > 600:
             return False
         return hmac.compare_digest(ctx["stream_token"], token)
+
+    def consume_stream_token(self, call_id: str, token: Optional[str]) -> bool:
+        if not self.validate_stream_token(call_id, token):
+            return False
+        self._call_contexts[call_id]["token_used"] = True
+        return True
 
     async def place_outbound_call(
         self,
@@ -440,32 +456,44 @@ class TwilioGeminiCallBridge:
                             ctx["transcript"].append(line)
                             await self._emit("call.transcript.delta", {"call_id": call_id, **line})
 
-                    # 2. Asynchronous NON_BLOCKING tool calls
+                    # 2. Truly asynchronous NON_BLOCKING tool calls (never stall audio/barge-in loop)
                     tool_call = getattr(response, "tool_call", None)
                     if tool_call and getattr(tool_call, "function_calls", None):
-                        fn_responses = []
-                        for fc in tool_call.function_calls:
-                            res = await self.execute_voice_tool(call_id, fc.name, dict(fc.args or {}))
-                            if genai_types is not None:
-                                fn_responses.append(
-                                    genai_types.FunctionResponse(id=fc.id, name=fc.name, response=res)
-                                )
-                            else:
-                                fn_responses.append({"id": fc.id, "name": fc.name, "response": res})
-                        if fn_responses and hasattr(session, "send_tool_response"):
-                            await session.send_tool_response(function_responses=fn_responses)
+                        async def _run_and_reply(calls_batch):
+                            fn_responses = []
+                            for fc in calls_batch:
+                                res = await self.execute_voice_tool(call_id, fc.name, dict(fc.args or {}))
+                                if genai_types is not None:
+                                    fn_responses.append(
+                                        genai_types.FunctionResponse(id=fc.id, name=fc.name, response=res)
+                                    )
+                                else:
+                                    fn_responses.append({"id": fc.id, "name": fc.name, "response": res})
+                            if fn_responses and hasattr(session, "send_tool_response"):
+                                await session.send_tool_response(function_responses=fn_responses)
 
+                        t = asyncio.create_task(_run_and_reply(list(tool_call.function_calls)))
+                        tool_tasks.add(t)
+                        t.add_done_callback(tool_tasks.discard)
+
+            tool_tasks: set[asyncio.Task] = set()
             reader_task = asyncio.create_task(_twilio_reader())
             gemini_task = asyncio.create_task(_gemini_reader())
             try:
                 done, pending = await asyncio.wait(
-                    {reader_task, gemini_task},
+                    {reader_task, gemini_task, writer_task},
                     return_when=asyncio.FIRST_COMPLETED,
                 )
                 for p in pending:
                     p.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
+                if tool_tasks:
+                    await asyncio.gather(*tool_tasks, return_exceptions=True)
             finally:
-                writer_task.cancel()
+                if not writer_task.done():
+                    writer_task.cancel()
+                    await asyncio.gather(writer_task, return_exceptions=True)
 
         try:
             if session_factory is not None:

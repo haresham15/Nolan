@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Apple iOS Siri Shortcut & Webhook Generator for Project J.A.R.V.I.S.
+Apple iOS Siri Shortcut & Webhook Generator for Project N.O.L.A.N.
 Generates an iOS Shortcut import schema and HMAC-authenticated test payloads.
 """
 import argparse
@@ -12,19 +12,19 @@ from pathlib import Path
 from typing import Dict, Any
 
 
-def generate_shortcut_schema(host: str = "127.0.0.1", port: int = 8420, secret: str = "JARVIS_SIRI_SECRET_2026") -> Dict[str, Any]:
+def generate_shortcut_schema(host: str = "127.0.0.1", port: int = 8420, secret: str = "NOLAN_SIRI_SECRET_2026") -> Dict[str, Any]:
     return {
-        "shortcut_name": "Ask Jarvis",
-        "description": "Voice-triggered desktop AI orchestration and smart-home command bridge for J.A.R.V.I.S.",
-        "invocation_phrase": "Hey Siri, Ask Jarvis",
-        "version": "1.0.0",
+        "shortcut_name": "Ask Nolan",
+        "description": "Voice-triggered desktop AI orchestration and smart-home command bridge for N.O.L.A.N.",
+        "invocation_phrase": "Hey Siri, Ask Nolan",
+        "version": "2.0.0",
         "target_endpoint": f"http://{host}:{port}/api/v1/siri/webhook",
         "auth_type": "HMAC-SHA256",
         "workflow_steps": [
             {
                 "step": 1,
                 "action": "DictateText",
-                "parameters": {"prompt": "What would you like Jarvis to do, sir?", "language": "en-US"},
+                "parameters": {"prompt": "What would you like Nolan to do, Nunu?", "language": "en-US"},
                 "output_variable": "voice_transcript"
             },
             {
@@ -101,10 +101,15 @@ def main():
 
     out_dir = Path(__file__).parent.parent / "docs" / "siri_shortcuts"
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_file = out_dir / "ask_jarvis_shortcut.json"
+    out_file = out_dir / "ask_nolan_shortcut.json"
 
     schema = generate_shortcut_schema(args.host, args.port, args.secret)
     with open(out_file, "w", encoding="utf-8") as f:
+        json.dump(schema, f, indent=2)
+
+    # Legacy alias
+    legacy_file = out_dir / "ask_jarvis_shortcut.json"
+    with open(legacy_file, "w", encoding="utf-8") as f:
         json.dump(schema, f, indent=2)
 
     _, sig, curl_snippet = create_sample_signed_payload(args.secret, "I am heading back to my desk in 5 minutes.")

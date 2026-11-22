@@ -4,6 +4,7 @@ Routes updates across HUD, Windows Toast, Mobile Push, Telegram, SMS, and Outbou
 based on PresenceState (AT_DESK / IDLE / AWAY / DND_SLEEP), NotificationSeverity, and Quiet Hours.
 """
 import asyncio
+from collections import OrderedDict
 from datetime import datetime
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
@@ -37,7 +38,8 @@ class NotificationRouter:
         self._broadcast: Optional[BroadcastFn] = None
         self._place_call: Optional[PlaceCallFn] = None
         self._escalation_tasks: Dict[str, asyncio.Task] = {}
-        self._acked_ids: set[str] = set()
+        self._acked_ids: "OrderedDict[str, bool]" = OrderedDict()
+        self._max_acked_cache = 1000
 
     def bind(
         self,
@@ -82,9 +84,9 @@ class NotificationRouter:
                 return [NotificationChannel.HUD, NotificationChannel.IOS_PUSH, NotificationChannel.TELEGRAM]
             return [NotificationChannel.HUD, NotificationChannel.WINDOWS_TOAST, NotificationChannel.TELEGRAM]
 
-        # CRITICAL
+        # CRITICAL: honor quiet hours unless quiet_hours_bypass is explicitly enabled
         channels = [NotificationChannel.HUD, NotificationChannel.WINDOWS_TOAST, NotificationChannel.IOS_PUSH, NotificationChannel.TELEGRAM, NotificationChannel.SMS]
-        if away or not in_quiet or quiet_hours_bypass:
+        if not in_quiet or quiet_hours_bypass:
             channels.append(NotificationChannel.PHONE_CALL)
         return channels
 
@@ -117,8 +119,6 @@ class NotificationRouter:
         async def _send_one(ch: NotificationChannel):
             if ch == NotificationChannel.HUD:
                 dispatched.append("HUD")
-                if self._broadcast:
-                    await self._broadcast("notification.dispatched", {**record, "channels_dispatched": list(dispatched)})
             elif ch == NotificationChannel.WINDOWS_TOAST:
                 r = await self.toast.send(title, body)
                 if r.get("sent"):
@@ -144,6 +144,9 @@ class NotificationRouter:
         await asyncio.gather(*(_send_one(ch) for ch in target_channels), return_exceptions=True)
 
         record["channels_dispatched"] = dispatched
+        # Preserve mid-flight ACK if user already acknowledged while external channels were completing
+        if nid in self._acked_ids:
+            record["ack_status"] = "ACKED"
         await db.run(db.record_notification, record)
 
         if self._broadcast:
@@ -173,10 +176,12 @@ class NotificationRouter:
     ):
         try:
             await asyncio.sleep(self.high_escalation_delay_sec)
-            if nid in self._acked_ids:
+            if nid in self._acked_ids or not self.presence.is_away():
+                return
+            if self.is_quiet_hours() and not quiet_hours_bypass:
                 return
             await self.sms.send(f"[J.A.R.V.I.S. ESCALATION] Unacknowledged alert: {title} - {body}")
-            if (not self.is_quiet_hours() or quiet_hours_bypass) and self._place_call:
+            if self._place_call:
                 await self._place_call(
                     f"Unacknowledged high-priority alert: {title}. {body}",
                     {"notification_id": nid, "gate_id": gate_id, "escalated": True},
@@ -187,7 +192,10 @@ class NotificationRouter:
             self._escalation_tasks.pop(nid, None)
 
     async def acknowledge(self, notification_id: str, ack_by: str = "USER") -> bool:
-        self._acked_ids.add(notification_id)
+        self._acked_ids[notification_id] = True
+        self._acked_ids.move_to_end(notification_id)
+        while len(self._acked_ids) > self._max_acked_cache:
+            self._acked_ids.popitem(last=False)
         task = self._escalation_tasks.pop(notification_id, None)
         if task and not task.done():
             task.cancel()
