@@ -1,78 +1,74 @@
 """
-Project J.A.R.V.I.S. — FastAPI Orchestration Daemon (Port 8420)
-Local-first desktop background service managing multi-agent graphs,
-permission guardrails, and real-time WebSocket telemetry to Next.js HUD.
+Project J.A.R.V.I.S. — FastAPI Autonomous Orchestration Daemon (Port 8420)
+Local-first 24/7 desktop background service managing:
+- Hydrogen v2 token-optimized routing & parallel resumable DAG execution
+- Autonomous EventBus, Windows PresenceMonitor, declarative HookEngine & Watchers
+- Presence-aware Tiered Notification Router (HUD, Toast, Push, Telegram, SMS, Phone Call)
+- Real-time Twilio Voice Media Streams <-> Gemini 3.8 Live API bidirectional phone calls
+- IngressGuardMiddleware isolating public tunnel webhook routes from local admin APIs
 """
 import sys
 from pathlib import Path
 import os
 
-# Add package directories to sys.path so modules resolve cleanly
 current_dir = Path(__file__).parent.resolve()
 root_dir = current_dir.parent.parent.resolve()
 sys.path.insert(0, str(current_dir))
 sys.path.insert(0, str(root_dir / "packages" / "contracts" / "python"))
 sys.path.insert(0, str(root_dir / "packages" / "hydrogen-router"))
 sys.path.insert(0, str(root_dir / "packages" / "voice-pipeline"))
+sys.path.insert(0, str(root_dir / "packages" / "mcp-servers"))
 
 import asyncio
-import json
-import uuid
-from typing import List, Dict, Any, Optional
+import base64
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+import json
+import secrets
+from typing import Any, Dict, List, Optional
+import uuid
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Header, Depends
+from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 
 from contracts.schemas import (
     CommandRequest,
-    PermissionTier,
-    PermissionResolution,
-    PermissionGateRequest,
-    PermissionResolveRequest,
-    DagExecutionGraph,
-    DagTaskNode,
-    NodeStatus,
-    ProtocolId,
-    ModelTarget,
+    HookRule,
     LightingState,
-    WebSocketEvent,
+    NotificationSeverity,
+    PermissionResolution,
+    PermissionResolveRequest,
+    PermissionTier,
+    PresenceState,
+    ProtocolId,
     VoiceEngineType,
+    WebSocketEvent,
     WisprFlowContext,
 )
-from hydrogen_router import HydrogenRouter
-from security import scrubber, permission_engine, sandbox, keyring_bridge
-from database.db import db
 from agents.agent_matrix import dispatcher
-from protocols.protocol_engine import protocol_engine
+from autonomy.event_bus import event_bus
+from autonomy.hook_engine import HookEngine
+from autonomy.presence import presence_monitor
+from autonomy.watchers import WatcherSupervisor
+from comms.notification_router import NotificationRouter
+from comms.twilio_gemini_bridge import TwilioGeminiCallBridge
+from database.db import db
+from engine.dag_executor import DagExecutor
+from hydrogen_router import HydrogenRouter
+from hydrogen_router.ast_slicer import ast_slicer
+from integrations import git_engine, glazewm, screen_capture
 from mcp.client_pool import mcp_pool
-from integrations import glazewm, screen_capture, git_engine
+from protocols.protocol_engine import protocol_engine
+from security import keyring_bridge, permission_engine, scrubber
 from telemetry.hardware import hardware_monitor
 from telemetry.window_tracker import window_tracker
-from hydrogen_router.ast_slicer import ast_slicer
 from voice_pipeline import stt_engine, wispr_flow_engine
 from workspace import workspace_service
 
-app = FastAPI(
-    title="Project J.A.R.V.I.S. Local Daemon",
-    version="1.0.0",
-    description="Desktop AI Orchestrator, Smart Home Hub & Multi-Agent Delegation Daemon",
-)
 
-# Enable CORS for Next.js HUD on port 3000
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# --- Real-time WebSocket Connection Manager ---
 
-# Global Hydrogen instance
-router = HydrogenRouter()
-
-# Real-time WebSocket connection manager
 class HudConnectionManager:
     def __init__(self):
         self.active_connections: List[WebSocket] = []
@@ -100,8 +96,13 @@ class HudConnectionManager:
 
 
 manager = HudConnectionManager()
+router = HydrogenRouter()
+dag_executor = DagExecutor()
+hook_engine = HookEngine(bus=event_bus, presence=presence_monitor)
+watcher_supervisor = WatcherSupervisor(bus=event_bus)
+notification_router = NotificationRouter(presence=presence_monitor)
+call_bridge = TwilioGeminiCallBridge()
 
-# In-memory mock IoT lighting state
 active_lighting = LightingState(
     entity_id="light.desk_lightbar",
     name="Desk Arc Lightbar",
@@ -111,14 +112,242 @@ active_lighting = LightingState(
     rgb_hex="#38bdf8",
 )
 
+_window_push_task: Optional[asyncio.Task] = None
+
+
+async def _run_command_internal(
+    prompt: str,
+    input_mode: str = "TEXT",
+    session_id: Optional[str] = None,
+    file_attachments: Optional[List[str]] = None,
+    max_auto_tier: PermissionTier = PermissionTier.TIER_1_SOFT,
+    source: str = "COMMAND",
+) -> Dict[str, Any]:
+    sid = session_id or str(uuid.uuid4())
+    scrubbed_prompt, redaction_count = scrubber.scrub(prompt)
+    msg_id = await db.run(db.record_message, sid, "USER", input_mode, scrubbed_prompt, file_attachments or [])
+
+    budget = await db.run(db.get_token_budget_summary)
+    degraded = bool(budget.get("degraded_mode", False))
+    router.set_budget_degraded(degraded)
+
+    dag = router.decompose_into_dag(scrubbed_prompt, sid, budget_degraded=degraded)
+    await manager.broadcast("hydrogen.dag.initialized", dag.model_dump(mode="json"))
+
+    exec_outcome = await dag_executor.run_dag(
+        dag=dag,
+        scrubbed_prompt=scrubbed_prompt,
+        session_id=sid,
+        message_id=msg_id,
+        source=source,
+        max_auto_tier=max_auto_tier,
+    )
+    voice_speech = exec_outcome["voice_response"]
+    await db.run(db.record_message, sid, "JARVIS", "TEXT", voice_speech)
+
+    updated_budget = await db.run(db.get_token_budget_summary)
+    await manager.broadcast("hydrogen.budget.update", updated_budget)
+
+    return {
+        "session_id": sid,
+        "dag": exec_outcome["dag"].model_dump(mode="json"),
+        "results": exec_outcome["results"],
+        "voice_response": voice_speech,
+        "redactions_applied": redaction_count,
+        "paused_gate_id": exec_outcome.get("paused_gate_id"),
+    }
+
+
+async def _resolve_gate_and_resume(
+    gate_id: str,
+    resolution: PermissionResolution,
+    passkey: Optional[str] = None,
+    resolved_by: str = "UI_CLICK",
+) -> Dict[str, Any]:
+    req = PermissionResolveRequest(
+        gate_id=gate_id,
+        resolution=resolution,
+        resolved_by=resolved_by,
+        passkey=passkey,
+    )
+    outcome = permission_engine.resolve_gate(req)
+    if not outcome.get("success"):
+        return outcome
+
+    await db.run(
+        db.record_permission_audit,
+        "GATE_RESOLVED",
+        2,
+        "mcp-antigravity",
+        "gate_resolve",
+        {"gate_id": gate_id},
+        resolution.value,
+        resolved_by,
+    )
+    await manager.broadcast("permission.gate.resolved", outcome)
+
+    resumed = await dag_executor.resume_after_gate(gate_id, resolution)
+    if resumed is not None:
+        outcome["resumed"] = True
+        outcome["dag"] = resumed["dag"].model_dump(mode="json")
+        outcome["voice_response"] = resumed["voice_response"]
+    else:
+        outcome["resumed"] = False
+    return outcome
+
+
+async def _on_gate_pending_escalate(gate_dict: Dict[str, Any]):
+    severity = NotificationSeverity.CRITICAL if int(gate_dict.get("tier", 2)) >= 3 else NotificationSeverity.HIGH
+    await notification_router.dispatch(
+        title=f"Approval Required (Tier {gate_dict.get('tier')})",
+        body=gate_dict.get("explanation", "An action requires your authorization."),
+        severity=severity,
+        gate_id=gate_dict.get("gate_id"),
+    )
+
+
+async def _window_delta_broadcaster():
+    last_sig = ""
+    while True:
+        try:
+            if manager.active_connections:
+                win = await asyncio.to_thread(window_tracker.get_active_window)
+                sig = f"{win.get('process_name')}|{win.get('title')}"
+                if sig != last_sig:
+                    last_sig = sig
+                    await manager.broadcast("telemetry.active_window", win)
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            pass
+        await asyncio.sleep(3.0)
+
+
+def _wire_subsystems():
+    event_bus.set_ws_mirror(manager.broadcast)
+    dag_executor.set_callbacks(broadcast=manager.broadcast, on_gate_pending=_on_gate_pending_escalate)
+    call_bridge.bind_handlers(
+        broadcast=manager.broadcast,
+        run_command=lambda p: _run_command_internal(p, input_mode="VOICE", source="VOICE_CALL"),
+        resume_gate=lambda gid, res, pk: _resolve_gate_and_resume(gid, res, passkey=pk, resolved_by="VOICE_CALL"),
+        snooze_hook=hook_engine.snooze_hook,
+    )
+    notification_router.bind(
+        broadcast=manager.broadcast,
+        place_call=lambda reason, meta: call_bridge.place_outbound_call(reason, metadata=meta),
+    )
+    notification_router.telegram.bind_handlers(
+        on_command=lambda txt: _telegram_handle_command(txt),
+        on_gate_action=lambda gid, dec: _telegram_handle_gate(gid, dec),
+        on_call_request=lambda reason: _telegram_handle_call(reason),
+        on_ack=notification_router.acknowledge,
+    )
+    hook_engine.bind_executors(
+        run_dag_fn=lambda prompt, cap, src: _run_command_internal(prompt, input_mode="TEXT", max_auto_tier=cap, source=src),
+        notify_fn=notification_router.dispatch,
+        call_user_fn=lambda reason, meta: call_bridge.place_outbound_call(reason, metadata=meta),
+    )
+
+
+async def _telegram_handle_command(text: str) -> str:
+    res = await _run_command_internal(text, input_mode="TEXT", source="TELEGRAM")
+    return str(res.get("voice_response", "Executed, sir."))
+
+
+async def _telegram_handle_gate(gate_id: str, decision: str) -> str:
+    res = await _resolve_gate_and_resume(gate_id, PermissionResolution(decision), resolved_by="TELEGRAM")
+    if res.get("success"):
+        return f"Gate {gate_id[:8]} {decision}."
+    return str(res.get("error", "Unable to resolve gate."))
+
+
+async def _telegram_handle_call(reason: str) -> str:
+    res = await call_bridge.place_outbound_call(reason, bypass_budget=True)
+    return f"Call status: {res.get('status', 'INITIATED')}"
+
+
+_wire_subsystems()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    global _window_push_task
+    await presence_monitor.start()
+    await hook_engine.start()
+    await watcher_supervisor.start_all()
+    await notification_router.telegram.start_polling()
+    _window_push_task = asyncio.create_task(_window_delta_broadcaster())
+    try:
+        yield
+    finally:
+        if _window_push_task and not _window_push_task.done():
+            _window_push_task.cancel()
+        await notification_router.stop()
+        await watcher_supervisor.stop_all()
+        await hook_engine.stop()
+        await presence_monitor.stop()
+
+
+app = FastAPI(
+    title="Project J.A.R.V.I.S. Autonomous Daemon",
+    version="2.0.0",
+    description="Hydrogen-Orchestrated Autonomous Desktop AI, Hook Engine & Real-Time Voice Calling Daemon",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# --- Public Tunnel Security Isolation Middleware ---
+PUBLIC_TUNNEL_ALLOWED_PREFIXES = (
+    "/api/v1/hooks/webhook/",
+    "/api/v1/siri/webhook",
+    "/api/v1/voice/twilio/",
+    "/api/v1/comms/twilio/",
+    "/ws/twilio/media/",
+)
+
+
+@app.middleware("http")
+async def ingress_guard_middleware(request: Request, call_next):
+    """
+    Blocks private admin/credential/command endpoints if traffic arrives via a public
+    reverse tunnel (Cloudflare Tunnel / Tailscale Funnel) without a valid bearer token.
+    """
+    is_forwarded = bool(
+        request.headers.get("cf-connecting-ip")
+        or request.headers.get("x-forwarded-host")
+        or request.headers.get("x-forwarded-for")
+    )
+    path = request.url.path
+    if is_forwarded and not any(path.startswith(p) for p in PUBLIC_TUNNEL_ALLOWED_PREFIXES):
+        expected_bearer = keyring_bridge.get_secret("JARVIS_API_BEARER_TOKEN")
+        auth_header = request.headers.get("authorization", "")
+        if not expected_bearer or auth_header != f"Bearer {expected_bearer}":
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Forbidden over public tunnel ingress. Use signed webhook endpoints or valid Bearer token."},
+            )
+    return await call_next(request)
+
 
 @app.get("/health")
 async def health_check():
     return {
         "status": "ONLINE",
-        "service": "J.A.R.V.I.S. Orchestrator Daemon",
+        "service": "J.A.R.V.I.S. Autonomous Orchestrator Daemon",
+        "version": "2.0.0",
         "port": 8420,
         "active_hud_clients": len(manager.active_connections),
+        "presence": presence_monitor.state.value,
+        "autonomy_paused": hook_engine.global_paused,
+        "active_hooks": sum(1 for h in hook_engine.list_hooks() if h.get("enabled")),
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
@@ -126,22 +355,26 @@ async def health_check():
 @app.websocket("/ws/hud")
 async def hud_websocket_endpoint(websocket: WebSocket):
     await manager.connect(websocket)
-    # Send initial handshake state
+    budget = await db.run(db.get_token_budget_summary)
     await websocket.send_json({
         "event_type": "handshake.ready",
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "payload": {
-            "persona": "J.A.R.V.I.S. 1.0.0",
+            "persona": "J.A.R.V.I.S. 2.0.0",
             "mcp_servers": mcp_pool.list_servers(),
             "lighting": active_lighting.model_dump(),
-            "pending_gates": [g.model_dump() for g in permission_engine.pending_gates.values()],
+            "pending_gates": [g.model_dump(mode="json") for g in permission_engine.pending_gates.values()],
             "active_window": window_tracker.get_active_window(),
-        }
+            "presence": presence_monitor.snapshot(),
+            "hooks": hook_engine.list_hooks(),
+            "watchers": watcher_supervisor.list_statuses(),
+            "token_budget": budget,
+            "autonomy_paused": hook_engine.global_paused,
+        },
     })
     try:
         while True:
             data = await websocket.receive_text()
-            # Handle incoming ping / client messages if needed
             msg = json.loads(data)
             if msg.get("action") == "ping":
                 await websocket.send_json({"event_type": "pong", "timestamp": datetime.now(timezone.utc).isoformat()})
@@ -149,140 +382,48 @@ async def hud_websocket_endpoint(websocket: WebSocket):
         manager.disconnect(websocket)
 
 
+# --- Core Command, DAG, Abort & Permission Endpoints ---
+
 @app.post("/api/v1/command")
 async def execute_command(req: CommandRequest):
-    """
-    Submits user prompt/voice/file to Hydrogen, generates DAG, executes nodes,
-    scrubs secrets, enforces permission gates, and broadcasts live tokens to HUD.
-    """
-    session_id = req.session_id or str(uuid.uuid4())
-
-    # 1. Pre-Flight Secret & PII Scrubbing
-    scrubbed_prompt, redaction_count = scrubber.scrub(req.prompt)
-
-    # 2. Record incoming message in DB
-    db.record_message(session_id, "USER", req.input_mode.value, scrubbed_prompt, req.file_attachments)
-
-    # 3. Hydrogen Triage & DAG Decomposition
-    dag = router.decompose_into_dag(scrubbed_prompt, session_id)
-    await manager.broadcast("hydrogen.dag.initialized", dag.model_dump(mode="json"))
-
-    # 4. Execute DAG Nodes sequentially / in parallel
-    results = []
-    voice_speech = ""
-
-    for node in dag.nodes:
-        node.status = NodeStatus.RUNNING
-        await manager.broadcast("hydrogen.dag.node_update", node.model_dump(mode="json"))
-
-        # Check Permission Gate
-        if node.permission_tier >= PermissionTier.TIER_2_AMBER:
-            node.status = NodeStatus.PAUSED_AT_GATE
-            gate = permission_engine.create_gate(
-                dag_id=dag.dag_id,
-                tier=node.permission_tier,
-                mcp_server="mcp-antigravity",
-                tool_name="git_diff_approval",
-                payload={"node_id": node.node_id, "title": node.title},
-                explanation=f"Action '{node.title}' requires explicit authorization.",
-            )
-            await manager.broadcast("permission.gate.pending", gate.model_dump(mode="json"))
-            await manager.broadcast("hydrogen.dag.node_update", node.model_dump(mode="json"))
-            voice_speech = dispatcher.generate_jarvis_persona_speech("permission_required", node.title)
-            break
-
-        # Dispatch node to specialized model
-        if node.model_target == ModelTarget.ARGON:
-            res = await dispatcher.execute_argon(scrubbed_prompt)
-        elif node.model_target == ModelTarget.CLAUDE:
-            res = await dispatcher.execute_claude(scrubbed_prompt)
-        elif node.model_target == ModelTarget.AGY_FLASH:
-            res = await dispatcher.execute_gemini_flash_agy(scrubbed_prompt)
-        elif node.model_target in (ModelTarget.GEMINI_PRO, ModelTarget.CHATGPT):
-            res = await dispatcher.execute_academic_split(scrubbed_prompt)
-        else:
-            # Hydrogen / IoT
-            res = {"model": "HYDROGEN", "content": "Action processed by Hydrogen router."}
-
-        node.status = NodeStatus.COMPLETED
-        node.output_result = res.get("content", "")
-        results.append(res)
-
-        # Broadcast token delta to HUD stream
-        await manager.broadcast("agent.token.delta", {
-            "dag_id": dag.dag_id,
-            "node_id": node.node_id,
-            "model": node.model_target.value,
-            "content": node.output_result,
-        })
-        await manager.broadcast("hydrogen.dag.node_update", node.model_dump(mode="json"))
-
-    if not voice_speech:
-        voice_speech = dispatcher.generate_jarvis_persona_speech("ready", f"Executed {len(results)} task nodes.")
-
-    # Record DAG execution to local persistence
-    try:
-        db.record_dag_execution(
-            dag_id=dag.dag_id,
-            prompt=scrubbed_prompt,
-            dag_data=dag.model_dump(mode="json"),
-            status=dag.status,
-            execution_time_ms=dag.execution_time_ms or 15.0,
-            message_id=msg_id,
-        )
-    except Exception as db_err:
-        print(f"[DB] Warning: Failed to record DAG execution: {db_err}")
-
-    # Record assistant message
-    db.record_message(session_id, "JARVIS", "TEXT", voice_speech)
-
-    return {
-        "session_id": session_id,
-        "dag": dag.model_dump(mode="json"),
-        "results": results,
-        "voice_response": voice_speech,
-        "redactions_applied": redaction_count,
-    }
+    return await _run_command_internal(
+        prompt=req.prompt,
+        input_mode=req.input_mode.value,
+        session_id=req.session_id,
+        file_attachments=req.file_attachments,
+        source="COMMAND",
+    )
 
 
 @app.post("/api/v1/abort")
 async def emergency_abort_agents():
-    """
-    Emergency Abort: Cancels all active subagents, aborts pending DAG nodes,
-    and broadcasts authoritative agent.aborted event across HUD.
-    """
-    await manager.broadcast("agent.aborted", {
+    abort_stats = await dag_executor.abort_all()
+    payload = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "status": "ABORTED",
         "scope": "ALL_SUBAGENTS_AND_ACTIVE_DAGS",
-    })
+        **abort_stats,
+    }
+    await manager.broadcast("agent.aborted", payload)
     return {
         "success": True,
         "status": "ABORTED",
-        "message": "Authoritative abort acknowledged by daemon. All active agent executions cancelled.",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "message": "Authoritative abort executed. Active tasks and subprocesses cancelled.",
+        **abort_stats,
+        "timestamp": payload["timestamp"],
     }
 
 
 @app.post("/api/v1/permissions/{gate_id}/resolve")
 async def resolve_permission(gate_id: str, req: PermissionResolveRequest):
-    req.gate_id = gate_id
-    outcome = permission_engine.resolve_gate(req)
-    if not outcome["success"]:
-        raise HTTPException(status_code=400, detail=outcome.get("error"))
-
-    # Log to DB audit trail
-    db.record_permission_audit(
-        dag_id="GATE_MANUAL",
-        tier=2,
-        mcp_server="mcp-antigravity",
-        tool_name="gate_resolve",
-        payload={"gate_id": gate_id},
-        resolution=req.resolution.value,
+    outcome = await _resolve_gate_and_resume(
+        gate_id=gate_id,
+        resolution=req.resolution,
+        passkey=req.passkey,
         resolved_by=req.resolved_by,
     )
-
-    await manager.broadcast("permission.gate.resolved", outcome)
+    if not outcome.get("success"):
+        raise HTTPException(status_code=400, detail=outcome.get("error"))
     return outcome
 
 
@@ -294,29 +435,292 @@ async def trigger_macro_protocol(protocol_id: ProtocolId, payload: Optional[Dict
 
 
 @app.post("/api/v1/siri/webhook")
-async def siri_webhook(payload: Dict[str, Any], x_siri_signature: Optional[str] = Header(None)):
-    """
-    Receives authenticated inbound iOS Shortcuts webhooks from iPhone.
-    """
+async def siri_webhook(request: Request, x_siri_signature: Optional[str] = Header(None)):
+    raw_body = await request.body()
+    try:
+        payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON payload.")
+
+    is_forwarded = bool(request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-host"))
+    has_secret = bool(keyring_bridge.get_secret("SIRI_HMAC_SECRET"))
+    siri_bridge = mcp_pool.bridges["siri_bridge"]
+    sig_valid = siri_bridge.verify_signature(raw_body, x_siri_signature or "")
+
+    if (has_secret or is_forwarded) and not sig_valid:
+        raise HTTPException(status_code=401, detail="Invalid X-Siri-Signature HMAC.")
+
     transcript = payload.get("voice_transcript", "")
     focus_mode = payload.get("ios_focus_mode", "Normal")
     battery = payload.get("battery_level", 1.0)
 
-    # Trigger Siri Desk Pre-warm or execute command
     if "heading back" in transcript.lower() or "5 minutes" in transcript.lower():
         res = await protocol_engine.execute_protocol(ProtocolId.SIRI_DESK_PREWARM)
     else:
-        req = CommandRequest(input_mode="SIRI", prompt=transcript)
-        res = await execute_command(req)
+        res = await _run_command_internal(transcript, input_mode="SIRI", source="SIRI")
 
     return {
         "status": "RECEIVED",
         "device": "iPhone",
         "battery": battery,
         "focus_mode": focus_mode,
+        "signature_verified": sig_valid,
         "response": res,
     }
 
+
+# --- Autonomous Hooks, Presence, Watchers, Notifications & Hydrogen Budget Endpoints ---
+
+@app.get("/api/v1/autonomy/status")
+async def get_autonomy_status():
+    budget = await db.run(db.get_token_budget_summary)
+    hooks = hook_engine.list_hooks()
+    return {
+        "presence": presence_monitor.snapshot(),
+        "autonomy_paused": hook_engine.global_paused,
+        "hooks_total": len(hooks),
+        "hooks_enabled": sum(1 for h in hooks if h.get("enabled")),
+        "watchers": watcher_supervisor.list_statuses(),
+        "token_budget": budget,
+        "hydrogen_cache": router.cache.stats(),
+        "quiet_hours_active": notification_router.is_quiet_hours(),
+        "telegram_active": notification_router.telegram.is_configured(),
+    }
+
+
+@app.post("/api/v1/autonomy/pause")
+async def set_autonomy_paused(payload: Dict[str, Any]):
+    paused = bool(payload.get("paused", not hook_engine.global_paused))
+    hook_engine.global_paused = paused
+    await manager.broadcast("autonomy.paused.changed", {"paused": paused})
+    return {"success": True, "autonomy_paused": paused}
+
+
+@app.post("/api/v1/autonomy/presence")
+async def set_presence_override(payload: Dict[str, Any]):
+    raw_state = payload.get("state")
+    if not raw_state or str(raw_state).upper() == "AUTO":
+        snap = await presence_monitor.set_manual_override(None)
+    else:
+        try:
+            snap = await presence_monitor.set_manual_override(PresenceState(str(raw_state).upper()))
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"Invalid presence state '{raw_state}'.")
+    await manager.broadcast("presence.changed", snap)
+    return {"success": True, "presence": snap}
+
+
+@app.get("/api/v1/hooks")
+async def list_hooks():
+    return {"success": True, "hooks": hook_engine.list_hooks()}
+
+
+@app.post("/api/v1/hooks")
+async def create_or_update_hook(rule: HookRule):
+    saved = hook_engine.upsert_hook(rule)
+    await manager.broadcast("hook.updated", saved.model_dump(mode="json"))
+    return {"success": True, "hook": saved.model_dump(mode="json")}
+
+
+@app.post("/api/v1/hooks/{hook_id}/toggle")
+async def toggle_hook(hook_id: str, payload: Dict[str, Any]):
+    enabled = bool(payload.get("enabled", True))
+    ok = hook_engine.set_enabled(hook_id, enabled)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Hook not found.")
+    await manager.broadcast("hook.toggled", {"hook_id": hook_id, "enabled": enabled})
+    return {"success": True, "hook_id": hook_id, "enabled": enabled}
+
+
+@app.post("/api/v1/hooks/{hook_id}/trigger")
+async def manually_trigger_hook(hook_id: str, payload: Optional[Dict[str, Any]] = None):
+    hooks = {h["id"]: h for h in hook_engine.list_hooks()}
+    if hook_id not in hooks:
+        raise HTTPException(status_code=404, detail="Hook not found.")
+    res = await hook_engine.trigger_webhook(hook_id, payload or {"reason": "Manual test trigger"}, force=True)
+    return {"success": True, "run": res}
+
+
+@app.post("/api/v1/hooks/{hook_id}/snooze")
+async def snooze_hook(hook_id: str, payload: Optional[Dict[str, Any]] = None):
+    minutes = int((payload or {}).get("minutes", 60))
+    ok = hook_engine.snooze_hook(hook_id, minutes=minutes)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Hook not found.")
+    return {"success": True, "hook_id": hook_id, "snoozed_minutes": minutes}
+
+
+@app.delete("/api/v1/hooks/{hook_id}")
+async def remove_hook(hook_id: str):
+    ok = hook_engine.delete_hook(hook_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Hook not found.")
+    return {"success": True, "hook_id": hook_id}
+
+
+@app.get("/api/v1/hooks/runs")
+async def get_hook_runs(limit: int = 40, hook_id: Optional[str] = None):
+    runs = await db.run(db.list_hook_runs, limit, hook_id)
+    return {"success": True, "runs": runs}
+
+
+@app.post("/api/v1/hooks/webhook/{hook_id}")
+async def inbound_hook_webhook(
+    hook_id: str,
+    request: Request,
+    x_jarvis_signature: Optional[str] = Header(None),
+    x_hub_signature_256: Optional[str] = Header(None),
+):
+    raw_body = await request.body()
+    sig = x_jarvis_signature or x_hub_signature_256
+    is_forwarded = bool(request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-host"))
+    has_secret = bool(keyring_bridge.get_secret("GITHUB_WEBHOOK_SECRET") or keyring_bridge.get_secret("SIRI_HMAC_SECRET"))
+
+    if (is_forwarded or has_secret) and not hook_engine.verify_webhook_signature(hook_id, raw_body, sig):
+        raise HTTPException(status_code=401, detail="Invalid webhook HMAC signature.")
+
+    try:
+        payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+    except Exception:
+        payload = {"raw": raw_body.decode("utf-8", errors="replace")}
+
+    res = await hook_engine.trigger_webhook(hook_id, payload)
+    return {"success": True, "hook_id": hook_id, "result": res}
+
+
+@app.get("/api/v1/watchers")
+async def list_watchers():
+    return {"success": True, "watchers": watcher_supervisor.list_statuses()}
+
+
+@app.post("/api/v1/watchers/{watcher_name}/poll")
+async def poll_watcher_now(watcher_name: str):
+    res = await watcher_supervisor.trigger_poll(watcher_name)
+    if not res.get("success"):
+        raise HTTPException(status_code=404, detail=res.get("error"))
+    return res
+
+
+@app.get("/api/v1/notifications")
+async def list_notifications(limit: int = 40):
+    items = await db.run(db.list_notifications, limit)
+    return {"success": True, "notifications": items}
+
+
+@app.post("/api/v1/notifications/{notification_id}/ack")
+async def ack_notification(notification_id: str):
+    ok = await notification_router.acknowledge(notification_id, ack_by="HUD")
+    if not ok:
+        raise HTTPException(status_code=404, detail="Notification not found.")
+    return {"success": True, "id": notification_id}
+
+
+@app.post("/api/v1/notifications/test")
+async def send_test_notification(payload: Optional[Dict[str, Any]] = None):
+    p = payload or {}
+    sev = NotificationSeverity(str(p.get("severity", "NORMAL")).upper())
+    rec = await notification_router.dispatch(
+        title=p.get("title", "J.A.R.V.I.S. Diagnostic Ping"),
+        body=p.get("body", "Autonomous notification router is online and operational, sir."),
+        severity=sev,
+        schedule_escalation=False,
+    )
+    return {"success": True, "notification": rec}
+
+
+@app.get("/api/v1/hydrogen/budget")
+async def get_hydrogen_budget():
+    budget = await db.run(db.get_token_budget_summary)
+    return {"success": True, "budget": budget, "cache": router.cache.stats()}
+
+
+# --- Real-Time Voice Calling (Twilio Voice Media Streams <-> Gemini 3.8 Live) ---
+
+@app.get("/api/v1/voice/calls")
+async def list_voice_calls(limit: int = 25):
+    calls = await db.run(db.list_voice_calls, limit)
+    return {"success": True, "calls": calls}
+
+
+@app.post("/api/v1/voice/call")
+async def trigger_outbound_voice_call(payload: Optional[Dict[str, Any]] = None):
+    p = payload or {}
+    reason = str(p.get("reason", "Manual status briefing requested from J.A.R.V.I.S. HUD."))
+    bypass = bool(p.get("bypass_budget", True))
+    to_number = p.get("to_number")
+    return await call_bridge.place_outbound_call(reason=reason, metadata=p.get("metadata"), to_number=to_number, bypass_budget=bypass)
+
+
+@app.api_route("/api/v1/voice/twilio/twiml/{call_id}", methods=["GET", "POST"])
+async def twilio_outbound_twiml(call_id: str, token: Optional[str] = None):
+    if not call_bridge.validate_stream_token(call_id, token):
+        raise HTTPException(status_code=401, detail="Invalid or expired call stream token.")
+    xml = call_bridge.build_twiml(call_id, token or "")
+    return Response(content=xml, media_type="application/xml")
+
+
+@app.post("/api/v1/voice/twilio/inbound")
+async def twilio_inbound_call(request: Request, x_twilio_signature: Optional[str] = Header(None)):
+    form = dict(await request.form())
+    if keyring_bridge.get_secret("TWILIO_AUTH_TOKEN"):
+        if not call_bridge.verify_twilio_signature(str(request.url), form, x_twilio_signature):
+            raise HTTPException(status_code=403, detail="Invalid X-Twilio-Signature.")
+
+    caller = str(form.get("From", ""))
+    allowed_user = keyring_bridge.get_secret("USER_PHONE_NUMBER")
+    if allowed_user and caller and caller != allowed_user:
+        reject_xml = '<?xml version="1.0" encoding="UTF-8"?><Response><Say>Unauthorized caller. Goodbye.</Say><Hangup/></Response>'
+        return Response(content=reject_xml, media_type="application/xml")
+
+    call_id = f"call-{secrets.token_hex(5)}"
+    token = call_bridge.register_call_context(call_id, "INBOUND", "Inbound call from user", {"from_number": caller})
+    await db.run(db.upsert_voice_call, {
+        "id": call_id,
+        "twilio_call_sid": form.get("CallSid"),
+        "direction": "INBOUND",
+        "to_number": caller,
+        "reason": "Inbound user voice call",
+        "status": "IN_PROGRESS",
+        "transcript": [],
+        "tools_invoked": [],
+        "duration_sec": 0.0,
+    })
+    xml = call_bridge.build_twiml(call_id, token)
+    return Response(content=xml, media_type="application/xml")
+
+
+@app.post("/api/v1/comms/twilio/sms")
+async def twilio_inbound_sms(request: Request, x_twilio_signature: Optional[str] = Header(None)):
+    form = dict(await request.form())
+    if keyring_bridge.get_secret("TWILIO_AUTH_TOKEN"):
+        if not call_bridge.verify_twilio_signature(str(request.url), form, x_twilio_signature):
+            raise HTTPException(status_code=403, detail="Invalid X-Twilio-Signature.")
+
+    body = str(form.get("Body", "")).strip()
+    parts = body.split()
+    reply = "Command received, sir."
+    if len(parts) >= 2 and parts[0].upper() in ("APPROVE", "DENY"):
+        dec = PermissionResolution.APPROVED if parts[0].upper() == "APPROVE" else PermissionResolution.DENIED
+        passkey = parts[2] if len(parts) >= 3 else None
+        out = await _resolve_gate_and_resume(parts[1], dec, passkey=passkey, resolved_by="SMS")
+        reply = f"Gate {parts[1][:8]} {dec.value}." if out.get("success") else str(out.get("error", "Gate error."))
+    elif body:
+        res = await _run_command_internal(body, input_mode="TEXT", source="SMS")
+        reply = str(res.get("voice_response", "Executed."))
+
+    xml = f'<?xml version="1.0" encoding="UTF-8"?><Response><Message>{reply[:300]}</Message></Response>'
+    return Response(content=xml, media_type="application/xml")
+
+
+@app.websocket("/ws/twilio/media/{call_id}")
+async def twilio_media_stream_ws(websocket: WebSocket, call_id: str, token: Optional[str] = None):
+    if not call_bridge.validate_stream_token(call_id, token):
+        await websocket.close(code=1008, reason="Unauthorized stream token")
+        return
+    await call_bridge.handle_twilio_media_stream(websocket, call_id)
+
+
+# --- Existing IoT, MCP, Credentials, Telemetry, Git, Context, Memory, Voice & Workspace Endpoints ---
 
 @app.get("/api/v1/telemetry/iot")
 async def get_iot_telemetry():
@@ -325,8 +729,8 @@ async def get_iot_telemetry():
         "devices": [
             {"name": "Philips Hue Bridge", "status": "ONLINE", "type": "LAN"},
             {"name": "Home Assistant Matter Hub", "status": "ONLINE", "type": "MATTER"},
-            {"name": "iPhone 16 Pro (Tailscale)", "status": "CONNECTED", "battery": "88%"},
-        ]
+            {"name": "iPhone (Tailscale / Push)", "status": "CONNECTED", "battery": "88%"},
+        ],
     }
 
 
@@ -334,6 +738,7 @@ async def get_iot_telemetry():
 async def set_iot_lighting(state: LightingState):
     global active_lighting
     active_lighting = state
+    await mcp_pool.call_tool("mcp-smart-home", "set_lighting", state.model_dump())
     await manager.broadcast("iot.telemetry.update", {"lighting": state.model_dump()})
     return {"success": True, "lighting": state.model_dump()}
 
@@ -352,7 +757,6 @@ async def call_mcp_tool(server_name: str, payload: Dict[str, Any]):
 
 @app.get("/api/v1/credentials/status")
 async def get_credentials_status():
-    """Returns boolean presence of encrypted API keys in Windows DPAPI vault."""
     return keyring_bridge.list_keys()
 
 
@@ -367,49 +771,41 @@ async def set_credential(key_name: str, payload: Dict[str, str]):
 
 @app.post("/api/v1/context/screen")
 async def capture_screen_context():
-    """Captures active foreground window and extracts OCR context."""
-    return screen_capture.capture_active_window()
+    return await asyncio.to_thread(screen_capture.capture_active_window)
 
 
 @app.post("/api/v1/glazewm/tile")
 async def trigger_glazewm_tiling():
-    """Tiles Antigravity IDE (65%) and J.A.R.V.I.S. HUD (35%)."""
-    return glazewm.tile_deep_engineering_split()
+    return await asyncio.to_thread(glazewm.tile_deep_engineering_split)
 
 
 @app.get("/api/v1/telemetry/hardware")
 async def get_hardware_telemetry():
-    """Returns live Windows 11 CPU, RAM, Disk, and Battery diagnostics."""
-    return hardware_monitor.get_system_summary()
+    return await asyncio.to_thread(hardware_monitor.get_system_summary)
 
 
 @app.get("/api/v1/telemetry/active_window")
 async def get_active_window_telemetry():
-    """Returns situational awareness context regarding current foreground application."""
-    return window_tracker.get_active_window()
+    return await asyncio.to_thread(window_tracker.get_active_window)
 
 
 @app.get("/api/v1/git/diff")
 async def get_working_tree_diff():
-    """Returns unified git diff and stats for active workspace."""
-    return git_engine.get_diff()
+    return await asyncio.to_thread(git_engine.get_diff)
 
 
 @app.get("/api/v1/git/commits")
 async def get_recent_git_commits(limit: int = 5):
-    """Returns recent commit log."""
-    return git_engine.get_recent_commits(limit=limit)
+    return await asyncio.to_thread(git_engine.get_recent_commits, limit)
 
 
 @app.post("/api/v1/git/revert")
 async def revert_working_tree():
-    """Reverts modified uncommitted files."""
-    return git_engine.revert_working_tree()
+    return await asyncio.to_thread(git_engine.revert_working_tree)
 
 
 @app.post("/api/v1/context/slice")
 async def slice_code_context(payload: Dict[str, Any]):
-    """Compresses Python or TypeScript code using AST slicing."""
     code = payload.get("code", "")
     lang = payload.get("language", "python")
     symbols = payload.get("target_symbols")
@@ -420,36 +816,30 @@ async def slice_code_context(payload: Dict[str, Any]):
 
 @app.get("/api/v1/memories")
 async def list_memories(namespace: Optional[str] = None, query: Optional[str] = None):
-    """Lists long-term episodic memories with optional namespace or text search."""
-    return db.list_episodic_memories(namespace=namespace, query=query)
+    return await db.run(db.list_episodic_memories, namespace, query)
 
 
 @app.post("/api/v1/memories")
 async def add_memory(payload: Dict[str, Any]):
-    """Adds a persistent episodic fact or preference to long-term memory."""
     namespace = payload.get("namespace", "PERSONAL")
     fact = payload.get("fact_text", "")
     confidence = payload.get("confidence", 1.0)
     if not fact:
         raise HTTPException(status_code=400, detail="fact_text is required.")
-    mem_id = db.add_episodic_memory(namespace, fact, confidence)
+    mem_id = await db.run(db.add_episodic_memory, namespace, fact, confidence)
     return {"success": True, "id": mem_id, "status": "STORED_IN_VAULT"}
 
 
 @app.delete("/api/v1/memories/{mem_id}")
 async def delete_memory(mem_id: str):
-    """Deletes an episodic memory record by ID."""
-    deleted = db.delete_episodic_memory(mem_id)
+    deleted = await db.run(db.delete_episodic_memory, mem_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Memory record not found.")
     return {"success": True, "id": mem_id, "status": "DELETED"}
 
 
-# --- Voice Pipeline & Wispr Flow Endpoints ---
-
 @app.get("/api/v1/voice/providers")
 async def get_voice_providers():
-    """Returns available Speech-to-Text engines and active Wispr Flow status."""
     has_wispr_key = bool(keyring_bridge.get_secret("WISPR_FLOW_API_KEY"))
     return {
         "active_engine": stt_engine.active_engine.value,
@@ -483,7 +873,6 @@ async def get_voice_providers():
 
 @app.post("/api/v1/voice/provider")
 async def set_voice_provider(payload: Dict[str, str]):
-    """Switches the active STT engine between Wispr Flow and Faster-Whisper."""
     engine_str = payload.get("engine", "").upper()
     try:
         engine_type = VoiceEngineType(engine_str)
@@ -496,12 +885,8 @@ async def set_voice_provider(payload: Dict[str, str]):
 
 @app.post("/api/v1/voice/auto_edit")
 async def auto_edit_speech_text(payload: Dict[str, Any]):
-    """
-    Executes Wispr Flow's automatic speech editing pass:
-    eliminates filler words, resolves spoken self-corrections, and normalizes technical terms.
-    """
     raw_text = payload.get("text", "")
-    win_info = window_tracker.get_active_window()
+    win_info = await asyncio.to_thread(window_tracker.get_active_window)
     context = WisprFlowContext(
         active_app=win_info.get("process_name", "Desktop"),
         window_title=win_info.get("title", "Workspace"),
@@ -517,32 +902,25 @@ async def auto_edit_speech_text(payload: Dict[str, Any]):
 
 @app.post("/api/v1/voice/transcribe")
 async def transcribe_audio_payload(payload: Dict[str, Any]):
-    """
-    Transcribes audio using the active voice engine (Wispr Flow or Faster-Whisper),
-    injecting live active window context.
-    """
     audio_b64 = payload.get("audio_b64", "")
-    win_info = window_tracker.get_active_window()
+    audio_bytes = b""
+    if audio_b64:
+        try:
+            audio_bytes = base64.b64decode(audio_b64)
+        except Exception:
+            raise HTTPException(status_code=400, detail="Invalid base64 audio payload.")
+    win_info = await asyncio.to_thread(window_tracker.get_active_window)
     context = WisprFlowContext(
         active_app=win_info.get("process_name", "Desktop"),
         window_title=win_info.get("title", "Workspace"),
     )
-    res = await stt_engine.transcribe(b"", context=context)
-    return res
+    return await stt_engine.transcribe(audio_bytes, context=context)
 
-
-# ==============================================================================
-# Workspace, Organization & Artifact Vault API Endpoints
-# ==============================================================================
 
 @app.get("/api/v1/workspace/tree")
 async def get_workspace_tree(subpath: str = "", max_depth: int = 4):
-    """
-    Returns an Antigravity-style hierarchical file tree with git dirty states ([M], [U], [A]).
-    """
     try:
-        tree_data = workspace_service.get_file_tree(subpath=subpath, max_depth=max_depth)
-        return tree_data
+        return await asyncio.to_thread(workspace_service.get_file_tree, subpath, max_depth)
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
@@ -551,14 +929,10 @@ async def get_workspace_tree(subpath: str = "", max_depth: int = 4):
 
 @app.get("/api/v1/workspace/file")
 async def get_workspace_file_content(path: str):
-    """
-    Safely reads file contents for the in-HUD preview modal, annotating language and stats.
-    """
     if not path:
         raise HTTPException(status_code=400, detail="Missing required 'path' query parameter.")
     try:
-        file_info = workspace_service.read_file_content(path)
-        return file_info
+        return await asyncio.to_thread(workspace_service.read_file_content, path)
     except PermissionError as pe:
         raise HTTPException(status_code=403, detail=str(pe))
     except FileNotFoundError as fnf:
@@ -571,46 +945,20 @@ async def get_workspace_file_content(path: str):
 
 @app.get("/api/v1/workspace/artifacts")
 async def get_workspace_artifacts():
-    """
-    Returns the curated list of key project deliverables, specifications, design tokens, and manifests.
-    """
-    return {
-        "success": True,
-        "artifacts": workspace_service.list_artifacts(),
-    }
+    return {"success": True, "artifacts": await asyncio.to_thread(workspace_service.list_artifacts)}
 
 
 @app.get("/api/v1/workspace/tasks/history")
 async def get_task_history(limit: int = 30):
-    """
-    Returns historical and active DAG executions with status, timing, and node breakdowns.
-    """
-    history = db.list_dag_executions(limit=limit)
-    return {
-        "success": True,
-        "total_count": len(history),
-        "history": history,
-    }
+    history = await db.run(db.list_dag_executions, limit)
+    return {"success": True, "total_count": len(history), "history": history}
 
 
 @app.get("/api/v1/workspace/academic")
 async def get_academic_courses():
-    """
-    Returns Canvas LMS-linked course models, assignment rubrics, and split-brain synthesis state.
-    """
-    return {
-        "success": True,
-        "courses": workspace_service.get_academic_courses(),
-    }
+    return {"success": True, "courses": await asyncio.to_thread(workspace_service.get_academic_courses)}
 
 
 @app.get("/api/v1/workspace/zones")
 async def get_smart_home_zones():
-    """
-    Returns smart home room zones, lighting fixtures, and context automation scenes.
-    """
-    return {
-        "success": True,
-        "zones": workspace_service.get_smart_home_zones(),
-    }
-
+    return {"success": True, "zones": await asyncio.to_thread(workspace_service.get_smart_home_zones)}

@@ -16,6 +16,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   AlertTriangle,
+  Radio,
 } from "lucide-react";
 
 export function NavigationRail() {
@@ -27,6 +28,8 @@ export function NavigationRail() {
   const taskHistoryLength = useJarvisHudStore((s) => s.taskHistory.length);
   const pendingGatesLength = useJarvisHudStore((s) => s.pendingGates.length);
   const mcpServersLength = useJarvisHudStore((s) => s.mcpServers.length);
+  const activeHooksCount = useJarvisHudStore((s) => s.hooks.filter((h) => h.enabled).length);
+  const activeCall = useJarvisHudStore((s) => s.activeCall);
 
   // Keyboard shortcut Ctrl+B to toggle sidebar
   useEffect(() => {
@@ -54,6 +57,13 @@ export function NavigationRail() {
       icon: Terminal,
       badge: commandState !== "idle" && commandState !== "completed" ? "Active" : undefined,
       badgeColor: "bg-jarvis-cyan text-neutral-950",
+    },
+    {
+      id: "autonomy",
+      label: "Autonomy",
+      icon: Radio,
+      badge: activeCall ? "LIVE CALL" : activeHooksCount > 0 ? activeHooksCount : undefined,
+      badgeColor: activeCall ? "bg-emerald-400 text-neutral-950" : undefined,
     },
     {
       id: "runs",

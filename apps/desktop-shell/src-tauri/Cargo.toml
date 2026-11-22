@@ -1,12 +1,12 @@
 [package]
-name = "jarvis-desktop-shell"
+name = "nolan-desktop-shell"
 version = "1.0.0"
-description = "Native Windows 11 Desktop Shell for Project J.A.R.V.I.S."
+description = "Native Windows 11 Desktop Shell for Project N.O.L.A.N."
 authors = ["Antigravity Solutions Architect"]
 edition = "2021"
 
 [lib]
-name = "jarvis_desktop_lib"
+name = "nolan_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

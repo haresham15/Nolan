@@ -140,6 +140,17 @@ class WindowsKeyringBridge:
             "CANVAS_API_TOKEN",
             "CANVAS_BASE_URL",
             "SIRI_HMAC_SECRET",
+            "TWILIO_ACCOUNT_SID",
+            "TWILIO_AUTH_TOKEN",
+            "TWILIO_FROM_NUMBER",
+            "USER_PHONE_NUMBER",
+            "JARVIS_PUBLIC_URL",
+            "JARVIS_API_BEARER_TOKEN",
+            "TELEGRAM_BOT_TOKEN",
+            "TELEGRAM_CHAT_ID",
+            "NTFY_TOPIC",
+            "PUSHCUT_API_KEY",
+            "GITHUB_WEBHOOK_SECRET",
         ]
         status = {}
         for k in standard_keys:

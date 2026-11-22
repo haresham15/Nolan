@@ -1,7 +1,7 @@
 {
-  "name": "jarvis-core",
+  "name": "nolan-core",
   "version": "1.0.0",
-  "description": "Project J.A.R.V.I.S. — Personal Desktop AI Orchestrator, Smart Home Hub & Multi-Agent Delegation Engine",
+  "description": "Project N.O.L.A.N. — Nunu's Orchestrated Local Agent Network",
   "private": true,
   "workspaces": [
     "apps/*",

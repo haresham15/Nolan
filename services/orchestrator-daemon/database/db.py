@@ -1,33 +1,46 @@
 """
-J.A.R.V.I.S. Local Database Persistence
+J.A.R.V.I.S. Local Database Persistence (SQLite WAL + Async Offloading)
 """
-import sqlite3
-import os
-from pathlib import Path
-from typing import Dict, Any, List, Optional
+import asyncio
 import json
+import os
+import sqlite3
+import threading
 import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, TypeVar
 
 DB_PATH = os.getenv("JARVIS_DB_PATH", str(Path(__file__).parent.parent / "jarvis_local.db"))
 SCHEMA_PATH = Path(__file__).parent / "schema.sql"
+
+T = TypeVar("T")
 
 
 class LocalDatabase:
     def __init__(self, db_path: str = DB_PATH):
         self.db_path = db_path
+        self._write_lock = threading.RLock()
         self._init_db()
 
     def _get_connection(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path, timeout=10.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        conn.execute("PRAGMA busy_timeout=5000;")
         return conn
 
+    async def run(self, fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+        """Executes blocking SQLite operations in a worker thread to keep the asyncio loop non-blocking."""
+        return await asyncio.to_thread(fn, *args, **kwargs)
+
     def _init_db(self):
-        with self._get_connection() as conn:
+        with self._write_lock, self._get_connection() as conn:
             if SCHEMA_PATH.exists():
                 with open(SCHEMA_PATH, "r", encoding="utf-8") as f:
                     conn.executescript(f.read())
-            # Seed default episodic memories if empty
+
             count = conn.execute("SELECT count(*) as cnt FROM episodic_memories").fetchone()["cnt"]
             if count == 0:
                 defaults = [
@@ -39,10 +52,9 @@ class LocalDatabase:
                 for ns, fact, conf in defaults:
                     conn.execute(
                         "INSERT INTO episodic_memories (id, namespace, fact_text, confidence_score) VALUES (?, ?, ?, ?)",
-                        (str(uuid.uuid4()), ns, fact, conf)
+                        (str(uuid.uuid4()), ns, fact, conf),
                     )
 
-            # Seed default DAG executions if empty
             dag_count = conn.execute("SELECT count(*) as cnt FROM dag_executions").fetchone()["cnt"]
             if dag_count == 0:
                 seed_dags = [
@@ -57,100 +69,12 @@ class LocalDatabase:
                             "status": "COMPLETED",
                             "execution_time_ms": 124.5,
                             "nodes": [
-                                {
-                                    "node_id": "node-iot-1",
-                                    "title": "Dim Desk Lightbar to 30%",
-                                    "model_target": "HYDROGEN",
-                                    "status": "COMPLETED",
-                                    "permission_tier": 0,
-                                    "output_result": "Desk Lightbar set to 30% brightness (5000K).",
-                                    "latency_ms": 12.0
-                                },
-                                {
-                                    "node_id": "node-acad-2",
-                                    "title": "Ingest CSE 3461 Canvas Rubric",
-                                    "model_target": "GEMINI_PRO",
-                                    "status": "COMPLETED",
-                                    "permission_tier": 1,
-                                    "output_result": "Extracted 3 grading criteria: Socket Concurrency (30pts), Wireshark Packet Timing (40pts), Error Handling (30pts).",
-                                    "latency_ms": 48.0
-                                },
-                                {
-                                    "node_id": "node-code-3",
-                                    "title": "Scaffold Async TCP Socket Server in Claude",
-                                    "model_target": "CLAUDE",
-                                    "status": "COMPLETED",
-                                    "permission_tier": 1,
-                                    "output_result": "Generated non-blocking asyncio TCP server complying with RFC 793 specification.",
-                                    "latency_ms": 64.5
-                                }
-                            ]
-                        }
+                                {"node_id": "node-iot-1", "title": "Dim Desk Lightbar to 30%", "model_target": "HYDROGEN", "status": "COMPLETED", "permission_tier": 0, "output_result": "Desk Lightbar set to 30% brightness (5000K).", "latency_ms": 12.0},
+                                {"node_id": "node-acad-2", "title": "Ingest CSE 3461 Canvas Rubric", "model_target": "GEMINI_PRO", "status": "COMPLETED", "permission_tier": 1, "output_result": "Extracted 3 grading criteria.", "latency_ms": 48.0},
+                                {"node_id": "node-code-3", "title": "Scaffold Async TCP Socket Server in Claude", "model_target": "CLAUDE", "status": "COMPLETED", "permission_tier": 1, "output_result": "Generated non-blocking asyncio TCP server complying with RFC 793 specification.", "latency_ms": 64.5},
+                            ],
+                        },
                     },
-                    {
-                        "id": "dag-exec-002",
-                        "prompt": "Audit security keyring and verify zero unredacted API keys across repositories",
-                        "status": "COMPLETED",
-                        "time_ms": 45.2,
-                        "dag": {
-                            "dag_id": "dag-exec-002",
-                            "prompt": "Audit security keyring and verify zero unredacted API keys across repositories",
-                            "status": "COMPLETED",
-                            "execution_time_ms": 45.2,
-                            "nodes": [
-                                {
-                                    "node_id": "node-sec-1",
-                                    "title": "Entropy & Regex Secret Scrubbing Pass",
-                                    "model_target": "HYDROGEN",
-                                    "status": "COMPLETED",
-                                    "permission_tier": 0,
-                                    "output_result": "Scanned all active files. 0 plaintext credentials detected. Keyring vault verified.",
-                                    "latency_ms": 18.2
-                                },
-                                {
-                                    "node_id": "node-arch-2",
-                                    "title": "Argon Defense Architecture Verification",
-                                    "model_target": "ARGON",
-                                    "status": "COMPLETED",
-                                    "permission_tier": 1,
-                                    "output_result": "DPAPI Windows vault integrity verified nominal.",
-                                    "latency_ms": 27.0
-                                }
-                            ]
-                        }
-                    },
-                    {
-                        "id": "dag-exec-003",
-                        "prompt": "Execute Deep Sprint protocol and snap Antigravity 65% / J.A.R.V.I.S. HUD 35% in GlazeWM",
-                        "status": "COMPLETED",
-                        "time_ms": 68.0,
-                        "dag": {
-                            "dag_id": "dag-exec-003",
-                            "prompt": "Execute Deep Sprint protocol and snap Antigravity 65% / J.A.R.V.I.S. HUD 35% in GlazeWM",
-                            "status": "COMPLETED",
-                            "execution_time_ms": 68.0,
-                            "nodes": [
-                                {
-                                    "node_id": "node-proto-1",
-                                    "title": "Protocol 02 Deep Sprint Activation",
-                                    "model_target": "HYDROGEN",
-                                    "status": "COMPLETED",
-                                    "permission_tier": 1,
-                                    "output_result": "Desk lighting set to 5000K (80%). Do Not Disturb enabled.",
-                                    "latency_ms": 22.0
-                                },
-                                {
-                                    "node_id": "node-glaze-2",
-                                    "title": "GlazeWM Tiling Window Placement",
-                                    "model_target": "HYDROGEN",
-                                    "status": "COMPLETED",
-                                    "permission_tier": 1,
-                                    "output_result": "Dispatched IPC command: set-tiling-direction horizontal; 65/35 split applied.",
-                                    "latency_ms": 46.0
-                                }
-                            ]
-                        }
-                    }
                 ]
                 for sd in seed_dags:
                     conn.execute(
@@ -158,19 +82,25 @@ class LocalDatabase:
                         INSERT INTO dag_executions (id, hydrogen_intent_json, dag_structure_json, status, execution_time_ms)
                         VALUES (?, ?, ?, ?, ?)
                         """,
-                        (sd["id"], json.dumps({"prompt": sd["prompt"]}), json.dumps(sd["dag"]), sd["status"], sd["time_ms"])
+                        (sd["id"], json.dumps({"prompt": sd["prompt"]}), json.dumps(sd["dag"]), sd["status"], sd["time_ms"]),
                     )
             conn.commit()
 
+    # --- Messages & DAG History ---
+
     def record_message(self, session_id: str, sender: str, input_mode: str, text: str, attachments: Optional[List[str]] = None) -> str:
         msg_id = str(uuid.uuid4())
-        with self._get_connection() as conn:
+        with self._write_lock, self._get_connection() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO sessions (id) VALUES (?)",
+                (session_id,),
+            )
             conn.execute(
                 """
                 INSERT INTO messages (id, session_id, sender, input_mode, text_content, attachments_json)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (msg_id, session_id, sender, input_mode, text, json.dumps(attachments or []))
+                (msg_id, session_id, sender, input_mode, text, json.dumps(attachments or [])),
             )
             conn.commit()
         return msg_id
@@ -183,22 +113,22 @@ class LocalDatabase:
         tool_name: str,
         payload: Dict[str, Any],
         resolution: str,
-        resolved_by: str = "SYSTEM"
+        resolved_by: str = "SYSTEM",
     ) -> str:
         log_id = str(uuid.uuid4())
-        with self._get_connection() as conn:
+        with self._write_lock, self._get_connection() as conn:
             conn.execute(
                 """
                 INSERT INTO permission_audit_log (id, dag_id, tier, mcp_server, tool_name, payload_preview, resolution, resolved_by)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (log_id, dag_id, tier, mcp_server, tool_name, json.dumps(payload), resolution, resolved_by)
+                (log_id, dag_id, tier, mcp_server, tool_name, json.dumps(payload), resolution, resolved_by),
             )
             conn.commit()
         return log_id
 
     def update_iot_cache(self, entity_id: str, domain: str, friendly_name: str, state: Dict[str, Any]):
-        with self._get_connection() as conn:
+        with self._write_lock, self._get_connection() as conn:
             conn.execute(
                 """
                 INSERT INTO iot_entity_cache (entity_id, domain, friendly_name, state_json)
@@ -207,19 +137,18 @@ class LocalDatabase:
                     state_json = excluded.state_json,
                     last_synced_at = CURRENT_TIMESTAMP
                 """,
-                (entity_id, domain, friendly_name, json.dumps(state))
+                (entity_id, domain, friendly_name, json.dumps(state)),
             )
             conn.commit()
 
+    # --- Episodic Memories ---
+
     def add_episodic_memory(self, namespace: str, fact_text: str, confidence: float = 1.0) -> str:
         mem_id = str(uuid.uuid4())
-        with self._get_connection() as conn:
+        with self._write_lock, self._get_connection() as conn:
             conn.execute(
-                """
-                INSERT INTO episodic_memories (id, namespace, fact_text, confidence_score)
-                VALUES (?, ?, ?, ?)
-                """,
-                (mem_id, namespace.upper(), fact_text, confidence)
+                "INSERT INTO episodic_memories (id, namespace, fact_text, confidence_score) VALUES (?, ?, ?, ?)",
+                (mem_id, namespace.upper(), fact_text, confidence),
             )
             conn.commit()
         return mem_id
@@ -227,8 +156,8 @@ class LocalDatabase:
     def list_episodic_memories(self, namespace: Optional[str] = None, query: Optional[str] = None) -> List[Dict[str, Any]]:
         with self._get_connection() as conn:
             sql = "SELECT * FROM episodic_memories"
-            params = []
-            conditions = []
+            params: List[Any] = []
+            conditions: List[str] = []
             if namespace and namespace != "ALL":
                 conditions.append("namespace = ?")
                 params.append(namespace.upper())
@@ -251,7 +180,7 @@ class LocalDatabase:
             ]
 
     def delete_episodic_memory(self, mem_id: str) -> bool:
-        with self._get_connection() as conn:
+        with self._write_lock, self._get_connection() as conn:
             cur = conn.execute("DELETE FROM episodic_memories WHERE id = ?", (mem_id,))
             conn.commit()
             return cur.rowcount > 0
@@ -263,9 +192,10 @@ class LocalDatabase:
         dag_data: Dict[str, Any],
         status: str = "COMPLETED",
         execution_time_ms: float = 0.0,
-        message_id: Optional[str] = None
+        message_id: Optional[str] = None,
     ) -> str:
-        with self._get_connection() as conn:
+        status_str = status.value if hasattr(status, "value") else str(status)
+        with self._write_lock, self._get_connection() as conn:
             conn.execute(
                 """
                 INSERT INTO dag_executions (id, message_id, hydrogen_intent_json, dag_structure_json, status, execution_time_ms)
@@ -275,14 +205,7 @@ class LocalDatabase:
                     status = excluded.status,
                     execution_time_ms = excluded.execution_time_ms
                 """,
-                (
-                    dag_id,
-                    message_id,
-                    json.dumps({"prompt": prompt}),
-                    json.dumps(dag_data),
-                    status,
-                    execution_time_ms,
-                )
+                (dag_id, message_id, json.dumps({"prompt": prompt}), json.dumps(dag_data), status_str, execution_time_ms),
             )
             conn.commit()
         return dag_id
@@ -296,22 +219,12 @@ class LocalDatabase:
                 ORDER BY created_at DESC
                 LIMIT ?
                 """,
-                (limit,)
+                (limit,),
             ).fetchall()
             results = []
             for r in rows:
-                intent = {}
-                try:
-                    if r["hydrogen_intent_json"]:
-                        intent = json.loads(r["hydrogen_intent_json"])
-                except Exception:
-                    pass
-                dag = {}
-                try:
-                    if r["dag_structure_json"]:
-                        dag = json.loads(r["dag_structure_json"])
-                except Exception:
-                    pass
+                intent = json.loads(r["hydrogen_intent_json"]) if r["hydrogen_intent_json"] else {}
+                dag = json.loads(r["dag_structure_json"]) if r["dag_structure_json"] else {}
                 results.append({
                     "id": r["id"],
                     "message_id": r["message_id"],
@@ -326,24 +239,11 @@ class LocalDatabase:
 
     def get_dag_execution(self, dag_id: str) -> Optional[Dict[str, Any]]:
         with self._get_connection() as conn:
-            row = conn.execute(
-                "SELECT * FROM dag_executions WHERE id = ?",
-                (dag_id,)
-            ).fetchone()
+            row = conn.execute("SELECT * FROM dag_executions WHERE id = ?", (dag_id,)).fetchone()
             if not row:
                 return None
-            dag = {}
-            intent = {}
-            try:
-                if row["dag_structure_json"]:
-                    dag = json.loads(row["dag_structure_json"])
-            except Exception:
-                pass
-            try:
-                if row["hydrogen_intent_json"]:
-                    intent = json.loads(row["hydrogen_intent_json"])
-            except Exception:
-                pass
+            dag = json.loads(row["dag_structure_json"]) if row["dag_structure_json"] else {}
+            intent = json.loads(row["hydrogen_intent_json"]) if row["hydrogen_intent_json"] else {}
             return {
                 "id": row["id"],
                 "prompt": intent.get("prompt", ""),
@@ -351,6 +251,350 @@ class LocalDatabase:
                 "execution_time_ms": row["execution_time_ms"],
                 "created_at": row["created_at"],
                 "dag": dag,
+            }
+
+    # --- Autonomous Hooks CRUD ---
+
+    def upsert_hook(self, hook: Dict[str, Any]) -> str:
+        with self._write_lock, self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO hooks (
+                    id, name, description, enabled, trigger_type, trigger_config_json,
+                    condition_json, action_type, action_config_json, severity,
+                    cooldown_sec, only_when_away, quiet_hours_bypass, max_tier, last_triggered_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    description = excluded.description,
+                    enabled = excluded.enabled,
+                    trigger_type = excluded.trigger_type,
+                    trigger_config_json = excluded.trigger_config_json,
+                    condition_json = excluded.condition_json,
+                    action_type = excluded.action_type,
+                    action_config_json = excluded.action_config_json,
+                    severity = excluded.severity,
+                    cooldown_sec = excluded.cooldown_sec,
+                    only_when_away = excluded.only_when_away,
+                    quiet_hours_bypass = excluded.quiet_hours_bypass,
+                    max_tier = excluded.max_tier,
+                    last_triggered_at = COALESCE(excluded.last_triggered_at, hooks.last_triggered_at)
+                """,
+                (
+                    hook["id"],
+                    hook["name"],
+                    hook.get("description", ""),
+                    1 if hook.get("enabled", True) else 0,
+                    hook["trigger_type"],
+                    json.dumps(hook.get("trigger_config", {})),
+                    json.dumps(hook.get("condition", {})),
+                    hook["action_type"],
+                    json.dumps(hook.get("action_config", {})),
+                    hook.get("severity", "NORMAL"),
+                    int(hook.get("cooldown_sec", 300)),
+                    1 if hook.get("only_when_away", False) else 0,
+                    1 if hook.get("quiet_hours_bypass", False) else 0,
+                    int(hook.get("max_tier", 1)),
+                    hook.get("last_triggered_at"),
+                ),
+            )
+            conn.commit()
+        return hook["id"]
+
+    def list_hooks(self) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute("SELECT * FROM hooks ORDER BY created_at ASC").fetchall()
+            return [
+                {
+                    "id": r["id"],
+                    "name": r["name"],
+                    "description": r["description"],
+                    "enabled": bool(r["enabled"]),
+                    "trigger_type": r["trigger_type"],
+                    "trigger_config": json.loads(r["trigger_config_json"] or "{}"),
+                    "condition": json.loads(r["condition_json"] or "{}"),
+                    "action_type": r["action_type"],
+                    "action_config": json.loads(r["action_config_json"] or "{}"),
+                    "severity": r["severity"],
+                    "cooldown_sec": r["cooldown_sec"],
+                    "only_when_away": bool(r["only_when_away"]),
+                    "quiet_hours_bypass": bool(r["quiet_hours_bypass"]),
+                    "max_tier": r["max_tier"],
+                    "last_triggered_at": r["last_triggered_at"],
+                }
+                for r in rows
+            ]
+
+    def set_hook_enabled(self, hook_id: str, enabled: bool) -> bool:
+        with self._write_lock, self._get_connection() as conn:
+            cur = conn.execute("UPDATE hooks SET enabled = ? WHERE id = ?", (1 if enabled else 0, hook_id))
+            conn.commit()
+            return cur.rowcount > 0
+
+    def delete_hook(self, hook_id: str) -> bool:
+        with self._write_lock, self._get_connection() as conn:
+            cur = conn.execute("DELETE FROM hooks WHERE id = ?", (hook_id,))
+            conn.commit()
+            return cur.rowcount > 0
+
+    def mark_hook_triggered(self, hook_id: str, ts_iso: str):
+        with self._write_lock, self._get_connection() as conn:
+            conn.execute("UPDATE hooks SET last_triggered_at = ? WHERE id = ?", (ts_iso, hook_id))
+            conn.commit()
+
+    def record_hook_run(self, run: Dict[str, Any]) -> str:
+        run_id = run.get("id") or str(uuid.uuid4())
+        with self._write_lock, self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO hook_runs (id, hook_id, event_topic, event_payload_json, status, dag_id, output_summary, error_text, latency_ms)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    run["hook_id"],
+                    run["event_topic"],
+                    json.dumps(run.get("event_payload", {})),
+                    run.get("status", "COMPLETED"),
+                    run.get("dag_id"),
+                    run.get("output_summary"),
+                    run.get("error_text"),
+                    float(run.get("latency_ms", 0.0)),
+                ),
+            )
+            conn.commit()
+        return run_id
+
+    def list_hook_runs(self, limit: int = 50, hook_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            if hook_id:
+                rows = conn.execute(
+                    "SELECT * FROM hook_runs WHERE hook_id = ? ORDER BY created_at DESC LIMIT ?",
+                    (hook_id, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM hook_runs ORDER BY created_at DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            return [
+                {
+                    "id": r["id"],
+                    "hook_id": r["hook_id"],
+                    "event_topic": r["event_topic"],
+                    "event_payload": json.loads(r["event_payload_json"] or "{}"),
+                    "status": r["status"],
+                    "dag_id": r["dag_id"],
+                    "output_summary": r["output_summary"],
+                    "error_text": r["error_text"],
+                    "latency_ms": r["latency_ms"],
+                    "created_at": r["created_at"],
+                }
+                for r in rows
+            ]
+
+    # --- Notifications Ledger ---
+
+    def record_notification(self, notif: Dict[str, Any]) -> str:
+        nid = notif.get("id") or str(uuid.uuid4())
+        with self._write_lock, self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO notifications (id, severity, title, body, source_hook_id, gate_id, channels_json, ack_status, ack_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    channels_json = excluded.channels_json,
+                    ack_status = excluded.ack_status,
+                    ack_by = COALESCE(excluded.ack_by, notifications.ack_by)
+                """,
+                (
+                    nid,
+                    notif.get("severity", "NORMAL"),
+                    notif["title"],
+                    notif["body"],
+                    notif.get("source_hook_id"),
+                    notif.get("gate_id"),
+                    json.dumps(notif.get("channels_dispatched", [])),
+                    notif.get("ack_status", "PENDING"),
+                    notif.get("ack_by"),
+                ),
+            )
+            conn.commit()
+        return nid
+
+    def ack_notification(self, notification_id: str, ack_by: str = "USER") -> bool:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._write_lock, self._get_connection() as conn:
+            cur = conn.execute(
+                "UPDATE notifications SET ack_status = 'ACKED', ack_by = ?, acked_at = ? WHERE id = ?",
+                (ack_by, now_iso, notification_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def list_notifications(self, limit: int = 50) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute("SELECT * FROM notifications ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
+            return [
+                {
+                    "id": r["id"],
+                    "severity": r["severity"],
+                    "title": r["title"],
+                    "body": r["body"],
+                    "source_hook_id": r["source_hook_id"],
+                    "gate_id": r["gate_id"],
+                    "channels_dispatched": json.loads(r["channels_json"] or "[]"),
+                    "ack_status": r["ack_status"],
+                    "ack_by": r["ack_by"],
+                    "created_at": r["created_at"],
+                    "acked_at": r["acked_at"],
+                }
+                for r in rows
+            ]
+
+    # --- Voice Call Ledger ---
+
+    def upsert_voice_call(self, call: Dict[str, Any]) -> str:
+        cid = call["id"]
+        with self._write_lock, self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO voice_calls (id, twilio_call_sid, direction, to_number, reason, status, transcript_json, tools_invoked_json, ended_at, duration_sec)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    twilio_call_sid = COALESCE(excluded.twilio_call_sid, voice_calls.twilio_call_sid),
+                    status = excluded.status,
+                    transcript_json = excluded.transcript_json,
+                    tools_invoked_json = excluded.tools_invoked_json,
+                    ended_at = COALESCE(excluded.ended_at, voice_calls.ended_at),
+                    duration_sec = excluded.duration_sec
+                """,
+                (
+                    cid,
+                    call.get("twilio_call_sid"),
+                    call.get("direction", "OUTBOUND"),
+                    call.get("to_number", ""),
+                    call.get("reason", ""),
+                    call.get("status", "INITIATED"),
+                    json.dumps(call.get("transcript", [])),
+                    json.dumps(call.get("tools_invoked", [])),
+                    call.get("ended_at"),
+                    float(call.get("duration_sec", 0.0)),
+                ),
+            )
+            conn.commit()
+        return cid
+
+    def list_voice_calls(self, limit: int = 30) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            rows = conn.execute("SELECT * FROM voice_calls ORDER BY started_at DESC LIMIT ?", (limit,)).fetchall()
+            return [
+                {
+                    "id": r["id"],
+                    "twilio_call_sid": r["twilio_call_sid"],
+                    "direction": r["direction"],
+                    "to_number": r["to_number"],
+                    "reason": r["reason"],
+                    "status": r["status"],
+                    "transcript": json.loads(r["transcript_json"] or "[]"),
+                    "tools_invoked": json.loads(r["tools_invoked_json"] or "[]"),
+                    "started_at": r["started_at"],
+                    "ended_at": r["ended_at"],
+                    "duration_sec": r["duration_sec"],
+                }
+                for r in rows
+            ]
+
+    def count_recent_outbound_calls(self, window_minutes: int = 60) -> int:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT COUNT(*) as cnt FROM voice_calls
+                WHERE direction = 'OUTBOUND'
+                  AND status != 'FAILED'
+                  AND started_at >= datetime('now', ?)
+                """,
+                (f"-{int(window_minutes)} minutes",),
+            ).fetchone()
+            return int(row["cnt"]) if row else 0
+
+    # --- Watcher Cursors & Token Budget Ledger ---
+
+    def upsert_watcher_state(self, name: str, status: str, cursor: Dict[str, Any], error_count: int = 0, last_error: Optional[str] = None, events_emitted: int = 0):
+        with self._write_lock, self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO watcher_state (watcher_name, cursor_json, status, error_count, last_error, events_emitted, last_poll_at)
+                VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(watcher_name) DO UPDATE SET
+                    cursor_json = excluded.cursor_json,
+                    status = excluded.status,
+                    error_count = excluded.error_count,
+                    last_error = excluded.last_error,
+                    events_emitted = excluded.events_emitted,
+                    last_poll_at = CURRENT_TIMESTAMP
+                """,
+                (name, json.dumps(cursor), status, error_count, last_error, events_emitted),
+            )
+            conn.commit()
+
+    def get_watcher_cursor(self, name: str) -> Dict[str, Any]:
+        with self._get_connection() as conn:
+            row = conn.execute("SELECT cursor_json FROM watcher_state WHERE watcher_name = ?", (name,)).fetchone()
+            return json.loads(row["cursor_json"]) if row and row["cursor_json"] else {}
+
+    def record_token_usage(
+        self,
+        source: str,
+        model_target: str,
+        tokens_in: int = 0,
+        tokens_out: int = 0,
+        cache_hit: bool = False,
+        tokens_saved: int = 0,
+    ) -> str:
+        tid = str(uuid.uuid4())
+        with self._write_lock, self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO token_usage_ledger (id, source, model_target, tokens_in, tokens_out, cache_hit, tokens_saved)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (tid, source, model_target, int(tokens_in), int(tokens_out), 1 if cache_hit else 0, int(tokens_saved)),
+            )
+            conn.commit()
+        return tid
+
+    def get_token_budget_summary(self, hourly_limit: int = 50000, daily_limit: int = 300000, hourly_call_limit: int = 3) -> Dict[str, Any]:
+        with self._get_connection() as conn:
+            hr = conn.execute(
+                """
+                SELECT COALESCE(SUM(tokens_in + tokens_out), 0) as used
+                FROM token_usage_ledger
+                WHERE created_at >= datetime('now', '-60 minutes')
+                """
+            ).fetchone()
+            day = conn.execute(
+                """
+                SELECT COALESCE(SUM(tokens_in + tokens_out), 0) as used,
+                       COALESCE(SUM(cache_hit), 0) as hits,
+                       COALESCE(SUM(tokens_saved), 0) as saved
+                FROM token_usage_ledger
+                WHERE created_at >= datetime('now', '-24 hours')
+                """
+            ).fetchone()
+            hourly_used = int(hr["used"]) if hr else 0
+            daily_used = int(day["used"]) if day else 0
+            calls_placed = self.count_recent_outbound_calls(60)
+            return {
+                "hourly_tokens_used": hourly_used,
+                "hourly_token_limit": hourly_limit,
+                "daily_tokens_used": daily_used,
+                "daily_token_limit": daily_limit,
+                "cache_hits_today": int(day["hits"]) if day else 0,
+                "tokens_saved_estimate": int(day["saved"]) if day else 0,
+                "hourly_calls_placed": calls_placed,
+                "hourly_call_limit": hourly_call_limit,
+                "degraded_mode": hourly_used >= hourly_limit or daily_used >= daily_limit,
             }
 
 

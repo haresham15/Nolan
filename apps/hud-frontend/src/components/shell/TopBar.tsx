@@ -83,7 +83,7 @@ export function TopBar() {
         {/* Active Workspace / Repo tag */}
         <div className="hidden lg:flex items-center gap-1.5 px-2 py-0.5 rounded bg-jarvis-panel/70 border border-jarvis-border/50 text-[11px] font-mono text-neutral-300">
           <FolderGit2 className="w-3.5 h-3.5 text-jarvis-cyan" />
-          <span>CustomJarvisConnector</span>
+          <span>Nolan</span>
           <span className="text-neutral-500">•</span>
           <span className="text-emerald-400">master</span>
         </div>

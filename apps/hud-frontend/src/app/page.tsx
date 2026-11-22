@@ -13,6 +13,7 @@ import { FilePreviewModal } from "@/components/FilePreviewModal";
 // Redesigned Route Views
 import { OverviewView } from "@/components/views/OverviewView";
 import { CommandView } from "@/components/views/CommandView";
+import { AutonomyView } from "@/components/views/AutonomyView";
 import { RunsView } from "@/components/views/RunsView";
 import { ProjectsView } from "@/components/views/ProjectsView";
 import { StudyView } from "@/components/views/StudyView";
@@ -28,10 +29,6 @@ export default function JarvisHudDashboard() {
   useEffect(() => {
     useJarvisHudStore.getState().initWebSocket();
     useJarvisHudStore.getState().loadInitialData();
-    const interval = setInterval(() => {
-      useJarvisHudStore.getState().fetchActiveWindow();
-    }, 5000);
-    return () => clearInterval(interval);
   }, []);
 
   const renderActiveRoute = () => {
@@ -40,6 +37,8 @@ export default function JarvisHudDashboard() {
         return <OverviewView />;
       case "command":
         return <CommandView />;
+      case "autonomy":
+        return <AutonomyView />;
       case "runs":
         return <RunsView />;
       case "projects":

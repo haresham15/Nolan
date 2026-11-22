@@ -1,4 +1,4 @@
--- Project J.A.R.V.I.S. Core Database Schema (PostgreSQL 16 + pgvector / SQLite compatible)
+-- Project J.A.R.V.I.S. Core Database Schema (PostgreSQL 16 + pgvector / SQLite WAL compatible)
 
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -66,3 +66,102 @@ CREATE TABLE IF NOT EXISTS iot_entity_cache (
     state_json TEXT NOT NULL,
     last_synced_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+-- Autonomous Hook Engine, Watchers, Notifications, Voice Calls & Hydrogen Ledger
+
+CREATE TABLE IF NOT EXISTS hooks (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    trigger_type TEXT NOT NULL,
+    trigger_config_json TEXT NOT NULL DEFAULT '{}',
+    condition_json TEXT NOT NULL DEFAULT '{}',
+    action_type TEXT NOT NULL,
+    action_config_json TEXT NOT NULL DEFAULT '{}',
+    severity TEXT NOT NULL DEFAULT 'NORMAL',
+    cooldown_sec INTEGER NOT NULL DEFAULT 300,
+    only_when_away INTEGER NOT NULL DEFAULT 0,
+    quiet_hours_bypass INTEGER NOT NULL DEFAULT 0,
+    max_tier INTEGER NOT NULL DEFAULT 1,
+    last_triggered_at TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS hook_runs (
+    id TEXT PRIMARY KEY,
+    hook_id TEXT NOT NULL,
+    event_topic TEXT NOT NULL,
+    event_payload_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL,
+    dag_id TEXT,
+    output_summary TEXT,
+    error_text TEXT,
+    latency_ms REAL DEFAULT 0.0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+    id TEXT PRIMARY KEY,
+    severity TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    source_hook_id TEXT,
+    gate_id TEXT,
+    channels_json TEXT NOT NULL DEFAULT '[]',
+    ack_status TEXT NOT NULL DEFAULT 'PENDING',
+    ack_by TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    acked_at TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS voice_calls (
+    id TEXT PRIMARY KEY,
+    twilio_call_sid TEXT,
+    direction TEXT NOT NULL DEFAULT 'OUTBOUND',
+    to_number TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'INITIATED',
+    transcript_json TEXT NOT NULL DEFAULT '[]',
+    tools_invoked_json TEXT NOT NULL DEFAULT '[]',
+    started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    ended_at TIMESTAMP,
+    duration_sec REAL DEFAULT 0.0
+);
+
+CREATE TABLE IF NOT EXISTS watcher_state (
+    watcher_name TEXT PRIMARY KEY,
+    cursor_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'IDLE',
+    error_count INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    events_emitted INTEGER NOT NULL DEFAULT 0,
+    last_poll_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS semantic_cache (
+    cache_key TEXT PRIMARY KEY,
+    namespace TEXT NOT NULL DEFAULT 'default',
+    prompt_text TEXT NOT NULL,
+    response_json TEXT NOT NULL,
+    est_tokens INTEGER NOT NULL DEFAULT 250,
+    expires_at REAL NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS token_usage_ledger (
+    id TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    model_target TEXT NOT NULL,
+    tokens_in INTEGER NOT NULL DEFAULT 0,
+    tokens_out INTEGER NOT NULL DEFAULT 0,
+    cache_hit INTEGER NOT NULL DEFAULT 0,
+    tokens_saved INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_hook_runs_hook_created ON hook_runs (hook_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notifications_status_created ON notifications (ack_status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_voice_calls_started ON voice_calls (started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_token_ledger_created ON token_usage_ledger (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_semantic_cache_ns_exp ON semantic_cache (namespace, expires_at);

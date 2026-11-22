@@ -175,3 +175,136 @@ class WebSocketEvent(BaseModel):
     event_type: str
     timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     payload: Dict[str, Any]
+
+
+# --- Autonomous Engine, Hooks, Notifications & Voice Call Contracts ---
+
+class PresenceState(str, Enum):
+    AT_DESK = "AT_DESK"
+    IDLE = "IDLE"
+    AWAY = "AWAY"
+    DND_SLEEP = "DND_SLEEP"
+
+
+class HookTriggerType(str, Enum):
+    CRON = "CRON"
+    INTERVAL = "INTERVAL"
+    EVENT = "EVENT"
+    WEBHOOK = "WEBHOOK"
+    PRESENCE = "PRESENCE"
+
+
+class HookActionType(str, Enum):
+    DAG_COMMAND = "DAG_COMMAND"
+    PROTOCOL = "PROTOCOL"
+    MCP_TOOL = "MCP_TOOL"
+    NOTIFY = "NOTIFY"
+    CALL_USER = "CALL_USER"
+    SKILL_RUN = "SKILL_RUN"
+
+
+class NotificationSeverity(str, Enum):
+    INFO = "INFO"
+    NORMAL = "NORMAL"
+    HIGH = "HIGH"
+    CRITICAL = "CRITICAL"
+
+
+class NotificationChannel(str, Enum):
+    HUD = "HUD"
+    WINDOWS_TOAST = "WINDOWS_TOAST"
+    IOS_PUSH = "IOS_PUSH"
+    TELEGRAM = "TELEGRAM"
+    DISCORD = "DISCORD"
+    SMS = "SMS"
+    PHONE_CALL = "PHONE_CALL"
+
+
+class JarvisEvent(BaseModel):
+    event_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    topic: str
+    source: str = "SYSTEM"
+    severity: NotificationSeverity = NotificationSeverity.INFO
+    payload: Dict[str, Any] = Field(default_factory=dict)
+    fingerprint: Optional[str] = None
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class HookRule(BaseModel):
+    id: str = Field(default_factory=lambda: f"hook-{uuid.uuid4().hex[:8]}")
+    name: str
+    description: str = ""
+    enabled: bool = True
+    trigger_type: HookTriggerType
+    trigger_config: Dict[str, Any] = Field(default_factory=dict)
+    condition: Dict[str, Any] = Field(default_factory=dict)
+    action_type: HookActionType
+    action_config: Dict[str, Any] = Field(default_factory=dict)
+    severity: NotificationSeverity = NotificationSeverity.NORMAL
+    cooldown_sec: int = Field(default=300, ge=0)
+    only_when_away: bool = False
+    quiet_hours_bypass: bool = False
+    max_tier: PermissionTier = PermissionTier.TIER_1_SOFT
+    last_triggered_at: Optional[datetime] = None
+
+
+class HookRunRecord(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    hook_id: str
+    event_topic: str
+    event_payload: Dict[str, Any] = Field(default_factory=dict)
+    status: str = "COMPLETED"  # COMPLETED | SKIPPED_COOLDOWN | SKIPPED_PRESENCE | PAUSED_AT_GATE | FAILED | BUDGET_DEGRADED
+    dag_id: Optional[str] = None
+    output_summary: Optional[str] = None
+    error_text: Optional[str] = None
+    latency_ms: float = 0.0
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class NotificationRecord(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    severity: NotificationSeverity = NotificationSeverity.NORMAL
+    title: str
+    body: str
+    source_hook_id: Optional[str] = None
+    gate_id: Optional[str] = None
+    channels_dispatched: List[str] = Field(default_factory=list)
+    ack_status: str = "PENDING"  # PENDING | ACKED | ESCALATED | EXPIRED
+    ack_by: Optional[str] = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    acked_at: Optional[datetime] = None
+
+
+class VoiceCallRecord(BaseModel):
+    id: str = Field(default_factory=lambda: f"call-{uuid.uuid4().hex[:10]}")
+    twilio_call_sid: Optional[str] = None
+    direction: str = "OUTBOUND"  # OUTBOUND | INBOUND
+    to_number: str = ""
+    reason: str = ""
+    status: str = "INITIATED"  # INITIATED | RINGING | IN_PROGRESS | COMPLETED | FAILED | SIMULATED
+    transcript: List[Dict[str, Any]] = Field(default_factory=list)
+    tools_invoked: List[Dict[str, Any]] = Field(default_factory=list)
+    started_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    ended_at: Optional[datetime] = None
+    duration_sec: float = 0.0
+
+
+class TokenBudgetStatus(BaseModel):
+    hourly_tokens_used: int = 0
+    hourly_token_limit: int = 50000
+    daily_tokens_used: int = 0
+    daily_token_limit: int = 300000
+    cache_hits_today: int = 0
+    tokens_saved_estimate: int = 0
+    hourly_calls_placed: int = 0
+    hourly_call_limit: int = 3
+    degraded_mode: bool = False
+
+
+class WatcherStatus(BaseModel):
+    name: str
+    status: str = "IDLE"  # RUNNING | IDLE | DEGRADED | ERROR | DISABLED
+    last_poll_at: Optional[str] = None
+    error_count: int = 0
+    last_error: Optional[str] = None
+    events_emitted: int = 0

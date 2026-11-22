@@ -5,8 +5,10 @@ the targeted classes, functions, and interface contracts needed by downstream mo
 Cuts token usage by 65-85% compared to sending entire files.
 """
 import ast
+import copy
 import re
-from typing import Dict, Any, List, Optional, Set
+from pathlib import Path
+from typing import Dict, Any, List, Optional
 
 
 class AstCodeSlicer:
@@ -24,11 +26,10 @@ class AstCodeSlicer:
         try:
             tree = ast.parse(source_code)
         except SyntaxError:
-            # Fallback if unparseable
             return {"success": False, "compressed_code": source_code[:2000], "symbols": []}
 
-        found_symbols = []
-        extracted_nodes = []
+        found_symbols: List[str] = []
+        extracted_nodes: List[str] = []
         target_set = set(target_symbols) if target_symbols else None
 
         for node in tree.body:
@@ -37,9 +38,11 @@ class AstCodeSlicer:
                 if not target_set or node.name in target_set:
                     extracted_nodes.append(ast.unparse(node))
                 else:
-                    # Keep signature only
-                    empty_node = node
-                    empty_node.body = [ast.Expr(value=ast.Constant(value="..."))]
+                    empty_node = copy.copy(node)
+                    doc = ast.get_docstring(node)
+                    body = [ast.Expr(value=ast.Constant(value=doc))] if doc else []
+                    body.append(ast.Expr(value=ast.Constant(value="...")))
+                    empty_node.body = body
                     extracted_nodes.append(ast.unparse(empty_node))
 
             elif isinstance(node, ast.ClassDef):
@@ -47,17 +50,17 @@ class AstCodeSlicer:
                 if not target_set or node.name in target_set:
                     extracted_nodes.append(ast.unparse(node))
                 else:
-                    # Include class header and method signatures only
+                    skeleton_cls = copy.copy(node)
                     skeleton_methods = []
                     for item in node.body:
                         if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                            item.body = [ast.Expr(value=ast.Constant(value="..."))]
-                            skeleton_methods.append(item)
-                    node.body = skeleton_methods or [ast.Expr(value=ast.Constant(value="..."))]
-                    extracted_nodes.append(ast.unparse(node))
+                            m = copy.copy(item)
+                            m.body = [ast.Expr(value=ast.Constant(value="..."))]
+                            skeleton_methods.append(m)
+                    skeleton_cls.body = skeleton_methods or [ast.Expr(value=ast.Constant(value="..."))]
+                    extracted_nodes.append(ast.unparse(skeleton_cls))
 
             elif isinstance(node, (ast.Import, ast.ImportFrom)):
-                # Retain all imports
                 extracted_nodes.append(ast.unparse(node))
 
         condensed = "\n\n".join(extracted_nodes)
@@ -74,38 +77,107 @@ class AstCodeSlicer:
 
     def slice_typescript(self, source_code: str, target_symbols: Optional[List[str]] = None) -> Dict[str, Any]:
         """
-        Regex/Structural slicer for TypeScript/React/JavaScript code.
-        Extracts imports, exported interfaces, types, and function headers.
+        Structural brace-aware slicer for TypeScript/React/JavaScript code.
+        Retains imports, complete multi-line interfaces/types, and targeted or exported signatures.
         """
         lines = source_code.split("\n")
-        retained_lines = []
-        inside_function = False
-        depth = 0
+        retained_lines: List[str] = []
+        found_symbols: List[str] = []
+        target_set = set(target_symbols) if target_symbols else None
+
+        capturing_block = False
+        block_depth = 0
+
+        symbol_pat = re.compile(
+            r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?"
+            r"(?:interface|type|class|function|const|enum)\s+([A-Za-z_][A-Za-z0-9_]*)"
+        )
 
         for line in lines:
             stripped = line.strip()
-            # Retain imports, type definitions, and interfaces
-            if stripped.startswith("import ") or stripped.startswith("export type ") or stripped.startswith("export interface "):
+
+            if capturing_block:
                 retained_lines.append(line)
-            # Retain function and component declarations
-            elif "function " in stripped or "const " in stripped and "=>" in stripped or "class " in stripped:
+                block_depth += line.count("{") - line.count("}")
+                if block_depth <= 0:
+                    capturing_block = False
+                    block_depth = 0
+                continue
+
+            if stripped.startswith("import "):
                 retained_lines.append(line)
-                if "{" in stripped:
-                    depth += stripped.count("{") - stripped.count("}")
+                continue
+
+            match = symbol_pat.match(line)
+            if match:
+                sym = match.group(1)
+                found_symbols.append(sym)
+                is_type_block = stripped.startswith(("export interface ", "interface ", "export type ", "type ", "export enum ", "enum "))
+                is_target = bool(target_set and sym in target_set)
+
+                if is_type_block or is_target:
+                    retained_lines.append(line)
+                    delta = line.count("{") - line.count("}")
+                    if delta > 0:
+                        capturing_block = True
+                        block_depth = delta
+                else:
+                    # Keep signature line only to save tokens
+                    retained_lines.append(line)
+                continue
+
+            if ("function " in stripped or ("const " in stripped and "=>" in stripped) or stripped.startswith("class ")):
+                retained_lines.append(line)
 
         condensed = "\n".join(retained_lines)
-        if len(condensed) < 50:
+        if len(condensed) < 40:
             condensed = source_code[:2000]
 
         compression_ratio = round((1.0 - (len(condensed) / max(1, len(source_code)))) * 100, 1)
 
         return {
             "success": True,
+            "symbols": found_symbols,
             "compressed_code": condensed,
             "original_length": len(source_code),
             "compressed_length": len(condensed),
             "compression_ratio_pct": max(0.0, compression_ratio),
         }
+
+    def slice_file(self, file_path: str, target_symbols: Optional[List[str]] = None) -> Dict[str, Any]:
+        """Reads and slices a source file on disk based on extension."""
+        path = Path(file_path)
+        if not path.exists() or not path.is_file():
+            return {"success": False, "error": f"File not found: {file_path}", "compressed_code": ""}
+        code = path.read_text(encoding="utf-8", errors="replace")
+        if path.suffix.lower() == ".py":
+            return self.slice_python(code, target_symbols=target_symbols)
+        if path.suffix.lower() in {".ts", ".tsx", ".js", ".jsx", ".mjs"}:
+            return self.slice_typescript(code, target_symbols=target_symbols)
+        return {
+            "success": True,
+            "symbols": [],
+            "compressed_code": code[:2500],
+            "original_length": len(code),
+            "compressed_length": min(len(code), 2500),
+            "compression_ratio_pct": round((1.0 - min(len(code), 2500) / max(1, len(code))) * 100, 1),
+        }
+
+    def compress_diff(self, unified_diff: str, max_chars: int = 3500) -> str:
+        """
+        Compresses git diffs for autonomous CI/PR hooks by keeping file headers,
+        hunk headers, and +/- changed lines while stripping excessive context lines.
+        """
+        if not unified_diff:
+            return ""
+        kept: List[str] = []
+        for line in unified_diff.splitlines():
+            if line.startswith(("diff --git", "+++ ", "--- ", "@@ ", "+", "-")):
+                kept.append(line)
+        condensed = "\n".join(kept)
+        if len(condensed) > max_chars:
+            return condensed[:max_chars] + "\n...[Diff compressed by Hydrogen AST Slicer]..."
+        return condensed
 
 
 ast_slicer = AstCodeSlicer()

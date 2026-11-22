@@ -17,7 +17,7 @@ and running automated verification test suites.
 
 param(
     [Parameter(Position=0)]
-    [ValidateSet("start", "status", "test", "set-key", "tile", "stop", "mcps", "siri", "launch", "shortcut")]
+    [ValidateSet("start", "status", "test", "set-key", "tile", "stop", "mcps", "siri", "launch", "shortcut", "install-service", "uninstall-service", "tunnel", "call-test", "hooks", "budget")]
     [string]$Action = "status",
 
     [Parameter(Position=1)]
@@ -29,6 +29,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $WorkspaceRoot = $PSScriptRoot
+$PidFile = Join-Path $WorkspaceRoot ".nolan_daemon.pid"
 
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "   PROJECT N.O.L.A.N. — NUNU'S ORCHESTRATED AGENT NETWORK  " -ForegroundColor Cyan
@@ -39,8 +40,9 @@ switch ($Action) {
         # Check if daemon is running on 8420
         $DaemonLive = Test-NetConnection -ComputerName 127.0.0.1 -Port 8420 -InformationLevel Quiet -WarningAction SilentlyContinue
         if (-not $DaemonLive) {
-            Write-Host "[1/3] Starting Orchestrator Daemon (:8420)..." -ForegroundColor Yellow
-            Start-Process python -ArgumentList "-m uvicorn main:app --app-dir services/orchestrator-daemon --host 127.0.0.1 --port 8420 --reload" -WorkingDirectory $WorkspaceRoot -WindowStyle Minimized
+            Write-Host "[1/3] Starting Autonomous Orchestrator Daemon (:8420)..." -ForegroundColor Yellow
+            $Proc = Start-Process python -ArgumentList "-m uvicorn main:app --app-dir services/orchestrator-daemon --host 127.0.0.1 --port 8420 --reload" -WorkingDirectory $WorkspaceRoot -PassThru -WindowStyle Minimized
+            $Proc.Id | Out-File -FilePath $PidFile -Encoding ascii -Force
             Start-Sleep -Seconds 2
         }
 
@@ -70,6 +72,7 @@ switch ($Action) {
     "start" {
         Write-Host "[1/2] Launching Orchestrator Daemon on http://127.0.0.1:8420..." -ForegroundColor Yellow
         $DaemonJob = Start-Process python -ArgumentList "-m uvicorn main:app --app-dir services/orchestrator-daemon --host 127.0.0.1 --port 8420 --reload" -WorkingDirectory $WorkspaceRoot -PassThru -WindowStyle Minimized
+        $DaemonJob.Id | Out-File -FilePath $PidFile -Encoding ascii -Force
 
         Start-Sleep -Seconds 2
 
@@ -110,7 +113,7 @@ switch ($Action) {
     }
 
     "test" {
-        Write-Host "Running 72-test N.O.L.A.N. Verification Suite across all packages..." -ForegroundColor Yellow
+        Write-Host "Running 85-test N.O.L.A.N. Verification Suite across all packages..." -ForegroundColor Yellow
         python -m pytest packages/ services/ -v
         Write-Host "`nRunning Next.js TypeScript Check..." -ForegroundColor Yellow
         npx tsc -p apps/hud-frontend/tsconfig.json --noEmit
@@ -118,7 +121,7 @@ switch ($Action) {
 
     "mcps" {
         Write-Host "Listing Connected Model Context Protocol (MCP) Client Pool..." -ForegroundColor Yellow
-        python -c "import sys; from pathlib import Path; sys.path.insert(0, 'services/orchestrator-daemon'); sys.path.insert(0, 'packages/contracts/python'); from mcp.client_pool import mcp_pool; import json; print(json.dumps(mcp_pool.list_servers(), indent=2))"
+        python -c "import sys; from pathlib import Path; sys.path.insert(0, 'services/orchestrator-daemon'); sys.path.insert(0, 'packages/contracts/python'); sys.path.insert(0, 'packages/mcp-servers'); from mcp.client_pool import mcp_pool; import json; print(json.dumps(mcp_pool.list_servers(), indent=2))"
     }
 
     "siri" {
@@ -139,9 +142,55 @@ switch ($Action) {
         python -c "import sys; from pathlib import Path; sys.path.insert(0, 'services/orchestrator-daemon'); from integrations.glazewm import glazewm; import json; print(json.dumps(glazewm.tile_deep_engineering_split(), indent=2))"
     }
 
+    "install-service" {
+        $TunnelChoice = if ($KeyName) { $KeyName } else { "cloudflared" }
+        & "$WorkspaceRoot\scripts\install_autonomy_service.ps1" -Mode install -Tunnel $TunnelChoice
+    }
+
+    "uninstall-service" {
+        & "$WorkspaceRoot\scripts\install_autonomy_service.ps1" -Mode uninstall
+    }
+
+    "tunnel" {
+        $Provider = if ($KeyName) { $KeyName } else { "cloudflared" }
+        if ($Provider -eq "tailscale") {
+            Write-Host "Starting Tailscale Funnel on port 8420..." -ForegroundColor Yellow
+            tailscale funnel 8420
+        } else {
+            Write-Host "Starting Cloudflare Tunnel to http://127.0.0.1:8420..." -ForegroundColor Yellow
+            cloudflared tunnel --url http://127.0.0.1:8420
+        }
+    }
+
+    "call-test" {
+        $Reason = if ($KeyName) { $KeyName } else { "Diagnostic voice check from N.O.L.A.N. autonomous daemon." }
+        $Body = @{ reason = $Reason; bypass_budget = $true } | ConvertTo-Json
+        $Res = Invoke-RestMethod -Uri "http://127.0.0.1:8420/api/v1/voice/call" -Method Post -ContentType "application/json" -Body $Body
+        $Res | ConvertTo-Json -Depth 5
+    }
+
+    "hooks" {
+        $Res = Invoke-RestMethod -Uri "http://127.0.0.1:8420/api/v1/hooks" -Method Get
+        $Res.hooks | Select-Object id, name, enabled, trigger_type, severity, cooldown_sec | Format-Table -AutoSize
+    }
+
+    "budget" {
+        $Res = Invoke-RestMethod -Uri "http://127.0.0.1:8420/api/v1/hydrogen/budget" -Method Get
+        $Res | ConvertTo-Json -Depth 5
+    }
+
     "stop" {
         Write-Host "Terminating background N.O.L.A.N. services..." -ForegroundColor Yellow
-        Get-Process python -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like "*services.orchestrator_daemon.main:app*" } | Stop-Process -Force
+        if (Test-Path $PidFile) {
+            $SavedPid = Get-Content $PidFile -ErrorAction SilentlyContinue
+            if ($SavedPid) {
+                Stop-Process -Id $SavedPid -Force -ErrorAction SilentlyContinue
+            }
+            Remove-Item $PidFile -Force -ErrorAction SilentlyContinue
+        }
+        Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -like "*uvicorn*8420*" -or $_.CommandLine -like "*orchestrator-daemon*" } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
         Write-Host "✓ Nolan services halted." -ForegroundColor Green
     }
 }
