@@ -60,12 +60,15 @@ export function TopBar() {
     <header className="h-14 px-4 bg-jarvis-surface/90 border-b border-jarvis-border/80 flex items-center justify-between gap-4 backdrop-blur-md select-none shrink-0 z-30">
       {/* Left: Workspace & Breadcrumb */}
       <div className="flex items-center gap-3 min-w-0">
-        <div className="flex items-center gap-2 px-2.5 py-1 rounded-md bg-jarvis-panel border border-jarvis-border/60">
+        <div
+          className="flex items-center gap-2 px-2.5 py-1 rounded-md bg-jarvis-panel border border-jarvis-border/60"
+          title="N.O.L.A.N. — Nunu's Orchestrated Local Agent Network"
+        >
           <div className="w-5 h-5 rounded bg-jarvis-cyan/15 border border-jarvis-cyan/40 flex items-center justify-center">
-            <span className="font-mono text-xs font-bold text-jarvis-cyan">J</span>
+            <span className="font-mono text-xs font-bold text-jarvis-cyan">N</span>
           </div>
           <span className="font-mono text-xs font-semibold tracking-wide text-neutral-200">
-            J.A.R.V.I.S.
+            N.O.L.A.N.
           </span>
           <span className="text-[10px] font-mono text-neutral-400 border-l border-jarvis-border/80 pl-2">
             v2.0

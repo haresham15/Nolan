@@ -92,7 +92,7 @@ export function AgentsView() {
           <span>Model-as-MCP Architecture Active</span>
         </div>
         <p className="text-xs text-neutral-300 leading-relaxed font-sans">
-          J.A.R.V.I.S. delegates directly to your authenticated local <span className="font-mono text-jarvis-cyan">agy</span> (Google Antigravity) and <span className="font-mono text-jarvis-cyan">claude</span> CLI binaries via Model Context Protocol JSON-RPC bridges. No unencrypted cloud API keys are required in local project files.
+          Nolan delegates directly to your authenticated local <span className="font-mono text-jarvis-cyan">agy</span> (Google Antigravity) and <span className="font-mono text-jarvis-cyan">claude</span> CLI binaries via Model Context Protocol JSON-RPC bridges. No unencrypted cloud API keys are required in local project files.
         </p>
       </div>
     </div>

@@ -52,7 +52,7 @@ export function SettingsView() {
           Settings, Persona & Security Policy
         </h2>
         <p className="text-sm text-neutral-400 mt-0.5">
-          Configure J.A.R.V.I.S. conversational persona, voice engine, keyboard shortcuts, and hardware guardrails
+          Configure Nolan's conversational persona, voice engine, keyboard shortcuts, and hardware guardrails
         </p>
       </div>
 
@@ -78,7 +78,7 @@ export function SettingsView() {
                 <option value="ACADEMIC_PEER">Academic Researcher & Peer Reviewer</option>
               </select>
               <p className="text-[11px] font-sans text-neutral-400 leading-relaxed pt-1">
-                J.A.R.V.I.S. maintains situational awareness, delivering dry wit during routine status checks and rigorous precision during complex software builds.
+                Nolan maintains situational awareness, delivering dry wit during routine status checks and rigorous precision during complex software builds for Nunu.
               </p>
             </div>
           </div>

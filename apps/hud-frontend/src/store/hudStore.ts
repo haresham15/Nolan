@@ -2,7 +2,7 @@ import { create } from "zustand";
 
 export interface ChatMessage {
   id: string;
-  sender: "USER" | "JARVIS" | "SUBAGENT";
+  sender: "USER" | "NOLAN" | "JARVIS" | "SUBAGENT";
   text: string;
   modelBadge?: string;
   timestamp: string;
@@ -150,6 +150,7 @@ export interface FilePreviewData {
 export type ActiveRoute =
   | "overview"
   | "command"
+  | "autonomy"
   | "runs"
   | "projects"
   | "study"
@@ -158,6 +159,92 @@ export type ActiveRoute =
   | "memory"
   | "integrations"
   | "settings";
+
+export interface PresenceSnapshot {
+  state: "AT_DESK" | "IDLE" | "AWAY" | "DND_SLEEP";
+  manual_override: string | null;
+  idle_seconds: number;
+  is_away: boolean;
+  last_changed_at?: string;
+}
+
+export interface HookRuleItem {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  trigger_type: "CRON" | "INTERVAL" | "EVENT" | "WEBHOOK" | "PRESENCE";
+  trigger_config: Record<string, any>;
+  condition: Record<string, any>;
+  action_type: "DAG_COMMAND" | "PROTOCOL" | "MCP_TOOL" | "NOTIFY" | "CALL_USER" | "SKILL_RUN";
+  action_config: Record<string, any>;
+  severity: "INFO" | "NORMAL" | "HIGH" | "CRITICAL";
+  cooldown_sec: number;
+  only_when_away: boolean;
+  quiet_hours_bypass: boolean;
+  max_tier: number;
+  last_triggered_at?: string | null;
+  snoozed_remaining_sec?: number;
+}
+
+export interface HookRunItem {
+  id: string;
+  hook_id: string;
+  event_topic: string;
+  status: string;
+  output_summary?: string | null;
+  error_text?: string | null;
+  latency_ms: number;
+  created_at: string;
+}
+
+export interface WatcherItem {
+  name: string;
+  status: string;
+  last_poll_at?: string | null;
+  error_count: number;
+  last_error?: string | null;
+  events_emitted: number;
+}
+
+export interface NotificationItem {
+  id: string;
+  severity: string;
+  title: string;
+  body: string;
+  source_hook_id?: string | null;
+  gate_id?: string | null;
+  channels_dispatched: string[];
+  ack_status: string;
+  ack_by?: string | null;
+  created_at: string;
+}
+
+export interface VoiceCallItem {
+  id: string;
+  twilio_call_sid?: string | null;
+  direction: string;
+  to_number: string;
+  reason: string;
+  status: string;
+  transcript: { role: string; text: string; ts: string }[];
+  tools_invoked: { tool: string; args: Record<string, any>; ts: string }[];
+  started_at?: string;
+  ended_at?: string | null;
+  duration_sec: number;
+}
+
+export interface TokenBudgetData {
+  hourly_tokens_used: number;
+  hourly_token_limit: number;
+  daily_tokens_used: number;
+  daily_token_limit: number;
+  cache_hits_today: number;
+  tokens_saved_estimate: number;
+  hourly_calls_placed: number;
+  hourly_call_limit: number;
+  degraded_mode: boolean;
+}
 
 export type CommandState =
   | "idle"
@@ -235,6 +322,17 @@ interface JarvisHudState {
   emergencyAbort: () => Promise<void>;
   loadInitialData: () => Promise<void>;
 
+  // Autonomy, Hooks, Watchers, Notifications & Voice Calls State
+  presence: PresenceSnapshot;
+  autonomyPaused: boolean;
+  hooks: HookRuleItem[];
+  hookRuns: HookRunItem[];
+  watchers: WatcherItem[];
+  notifications: NotificationItem[];
+  voiceCalls: VoiceCallItem[];
+  activeCall: VoiceCallItem | null;
+  tokenBudget: TokenBudgetData;
+
   // Sidebar Actions
   setSidebarOpen: (open: boolean) => void;
   toggleSidebar: () => void;
@@ -249,6 +347,18 @@ interface JarvisHudState {
   openFilePreview: (path: string) => Promise<void>;
   closeFilePreview: () => void;
   selectDagFromHistory: (dagId: string) => void;
+
+  // Autonomy Actions
+  fetchAutonomyState: () => Promise<void>;
+  toggleAutonomyPause: (paused: boolean) => Promise<void>;
+  setPresenceMode: (state: string) => Promise<void>;
+  createHook: (hook: Partial<HookRuleItem>) => Promise<boolean>;
+  toggleHook: (hookId: string, enabled: boolean) => Promise<void>;
+  triggerHook: (hookId: string) => Promise<void>;
+  deleteHook: (hookId: string) => Promise<void>;
+  ackNotification: (id: string) => Promise<void>;
+  triggerVoiceCall: (reason: string) => Promise<any>;
+  pollWatcher: (name: string) => Promise<void>;
 }
 
 const API_BASE = "http://127.0.0.1:8420";
@@ -541,8 +651,8 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
   messages: [
     {
       id: "init-1",
-      sender: "JARVIS",
-      text: "Online and ready, sir. All neural subsystems, MCP client pools, and local telemetry bridges are reporting nominal.",
+      sender: "NOLAN",
+      text: "Online and ready, Nunu. All neural subsystems, MCP client pools, and local telemetry bridges are reporting nominal.",
       timestamp: new Date().toLocaleTimeString(),
     },
   ],
@@ -580,6 +690,26 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
   smartHomeZones: [],
   activeFilePreview: null,
   expandedFolders: { apps: true, packages: true, docs: true, services: true },
+
+  presence: { state: "AT_DESK", manual_override: null, idle_seconds: 0, is_away: false },
+  autonomyPaused: false,
+  hooks: [],
+  hookRuns: [],
+  watchers: [],
+  notifications: [],
+  voiceCalls: [],
+  activeCall: null,
+  tokenBudget: {
+    hourly_tokens_used: 0,
+    hourly_token_limit: 50000,
+    daily_tokens_used: 0,
+    daily_token_limit: 300000,
+    cache_hits_today: 0,
+    tokens_saved_estimate: 0,
+    hourly_calls_placed: 0,
+    hourly_call_limit: 3,
+    degraded_mode: false,
+  },
 
   setActiveRoute: (route) => set({ activeRoute: route }),
   setCommandState: (st) => set({ commandState: st }),
@@ -651,7 +781,7 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
         if (data.voice_response) {
           get().addMessage({
             id: String(Date.now() + 1),
-            sender: "JARVIS",
+            sender: "NOLAN",
             text: data.voice_response,
             timestamp: new Date().toLocaleTimeString(),
           });
@@ -666,7 +796,7 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
         set({ commandState: "failed", voiceState: "idle" });
         get().addMessage({
           id: String(Date.now() + 1),
-          sender: "JARVIS",
+          sender: "NOLAN",
           text: `Command execution halted with status ${res.status}.`,
           timestamp: new Date().toLocaleTimeString(),
         });
@@ -676,7 +806,7 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
       set({ commandState: "failed", voiceState: "idle" });
       get().addMessage({
         id: String(Date.now() + 1),
-        sender: "JARVIS",
+        sender: "NOLAN",
         text: "Unable to reach the local orchestration daemon on port 8420. Please verify the background daemon is active.",
         timestamp: new Date().toLocaleTimeString(),
       });
@@ -732,7 +862,7 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
         if (data.speech_summary) {
           get().addMessage({
             id: String(Date.now()),
-            sender: "JARVIS",
+            sender: "NOLAN",
             text: data.speech_summary,
             timestamp: new Date().toLocaleTimeString(),
           });
@@ -907,7 +1037,167 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
       get().fetchTaskHistory(),
       get().fetchAcademicCourses(),
       get().fetchSmartHomeZones(),
+      get().fetchAutonomyState(),
     ]);
+  },
+
+  fetchAutonomyState: async () => {
+    try {
+      const [statusRes, hooksRes, runsRes, notifRes, callsRes] = await Promise.all([
+        fetch(`${API_BASE}/api/v1/autonomy/status`),
+        fetch(`${API_BASE}/api/v1/hooks`),
+        fetch(`${API_BASE}/api/v1/hooks/runs?limit=30`),
+        fetch(`${API_BASE}/api/v1/notifications?limit=30`),
+        fetch(`${API_BASE}/api/v1/voice/calls?limit=20`),
+      ]);
+      if (statusRes.ok) {
+        const s = await statusRes.json();
+        set({
+          presence: s.presence || get().presence,
+          autonomyPaused: Boolean(s.autonomy_paused),
+          watchers: s.watchers || [],
+          tokenBudget: s.token_budget || get().tokenBudget,
+        });
+      }
+      if (hooksRes.ok) {
+        const h = await hooksRes.json();
+        set({ hooks: h.hooks || [] });
+      }
+      if (runsRes.ok) {
+        const r = await runsRes.json();
+        set({ hookRuns: r.runs || [] });
+      }
+      if (notifRes.ok) {
+        const n = await notifRes.json();
+        set({ notifications: n.notifications || [] });
+      }
+      if (callsRes.ok) {
+        const c = await callsRes.json();
+        set({ voiceCalls: c.calls || [] });
+      }
+    } catch (e) {
+      console.warn("Autonomy state fetch skipped (daemon offline)");
+    }
+  },
+
+  toggleAutonomyPause: async (paused: boolean) => {
+    set({ autonomyPaused: paused });
+    try {
+      await fetch(`${API_BASE}/api/v1/autonomy/pause`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paused }),
+      });
+    } catch (e) {
+      console.error("Failed to toggle autonomy pause:", e);
+    }
+  },
+
+  setPresenceMode: async (state: string) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/autonomy/presence`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ state }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.presence) set({ presence: data.presence });
+      }
+    } catch (e) {
+      console.error("Failed to update presence:", e);
+    }
+  },
+
+  createHook: async (hook: Partial<HookRuleItem>) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/hooks`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(hook),
+      });
+      if (res.ok) {
+        await get().fetchAutonomyState();
+        return true;
+      }
+    } catch (e) {
+      console.error("Failed to create hook:", e);
+    }
+    return false;
+  },
+
+  toggleHook: async (hookId: string, enabled: boolean) => {
+    set((s) => ({
+      hooks: s.hooks.map((h) => (h.id === hookId ? { ...h, enabled } : h)),
+    }));
+    try {
+      await fetch(`${API_BASE}/api/v1/hooks/${hookId}/toggle`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled }),
+      });
+    } catch (e) {
+      console.error("Failed to toggle hook:", e);
+    }
+  },
+
+  triggerHook: async (hookId: string) => {
+    try {
+      await fetch(`${API_BASE}/api/v1/hooks/${hookId}/trigger`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: "Manual HUD trigger" }),
+      });
+      await get().fetchAutonomyState();
+    } catch (e) {
+      console.error("Failed to trigger hook:", e);
+    }
+  },
+
+  deleteHook: async (hookId: string) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/hooks/${hookId}`, { method: "DELETE" });
+      if (res.ok) {
+        set((s) => ({ hooks: s.hooks.filter((h) => h.id !== hookId) }));
+      }
+    } catch (e) {
+      console.error("Failed to delete hook:", e);
+    }
+  },
+
+  ackNotification: async (id: string) => {
+    try {
+      await fetch(`${API_BASE}/api/v1/notifications/${id}/ack`, { method: "POST" });
+      set((s) => ({
+        notifications: s.notifications.map((n) => (n.id === id ? { ...n, ack_status: "ACKED", ack_by: "HUD" } : n)),
+      }));
+    } catch (e) {
+      console.error("Failed to ack notification:", e);
+    }
+  },
+
+  triggerVoiceCall: async (reason: string) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/voice/call`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason, bypass_budget: true }),
+      });
+      const data = await res.json();
+      await get().fetchAutonomyState();
+      return data;
+    } catch (e) {
+      return { success: false, error: String(e) };
+    }
+  },
+
+  pollWatcher: async (name: string) => {
+    try {
+      await fetch(`${API_BASE}/api/v1/watchers/${name}/poll`, { method: "POST" });
+      await get().fetchAutonomyState();
+    } catch (e) {
+      console.error("Failed to poll watcher:", e);
+    }
   },
 
   initWebSocket: () => {
@@ -939,6 +1229,49 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
               if (payload.pending_gates) set({ pendingGates: payload.pending_gates });
               if (payload.mcp_servers) set({ mcpServers: payload.mcp_servers });
               if (payload.active_window) set({ activeWindow: payload.active_window });
+              if (payload.presence) set({ presence: payload.presence });
+              if (payload.hooks) set({ hooks: payload.hooks });
+              if (payload.watchers) set({ watchers: payload.watchers });
+              if (payload.token_budget) set({ tokenBudget: payload.token_budget });
+              if (typeof payload.autonomy_paused === "boolean") set({ autonomyPaused: payload.autonomy_paused });
+            } else if (event_type === "telemetry.active_window") {
+              set({ activeWindow: payload });
+            } else if (event_type === "presence.changed" || event_type === "event.presence.changed") {
+              const snap = payload.state ? payload : { ...get().presence, state: payload.payload?.current || get().presence.state };
+              set({ presence: snap });
+            } else if (event_type === "autonomy.paused.changed") {
+              set({ autonomyPaused: Boolean(payload.paused) });
+            } else if (event_type === "hydrogen.budget.update") {
+              set({ tokenBudget: payload });
+            } else if (event_type === "notification.dispatched") {
+              set((state) => ({
+                notifications: [payload, ...state.notifications.filter((n) => n.id !== payload.id)].slice(0, 50),
+              }));
+            } else if (event_type === "call.started") {
+              set((state) => ({
+                activeCall: payload,
+                voiceCalls: [payload, ...state.voiceCalls.filter((c) => c.id !== payload.id)].slice(0, 30),
+              }));
+            } else if (event_type === "call.transcript.delta") {
+              set((state) => {
+                if (!state.activeCall || state.activeCall.id !== payload.call_id) return {};
+                return {
+                  activeCall: {
+                    ...state.activeCall,
+                    transcript: [...state.activeCall.transcript, { role: payload.role, text: payload.text, ts: payload.ts }],
+                  },
+                };
+              });
+            } else if (event_type === "call.ended") {
+              set((state) => ({
+                activeCall: null,
+                voiceCalls: [payload, ...state.voiceCalls.filter((c) => c.id !== payload.id)].slice(0, 30),
+              }));
+            } else if (event_type === "event.hook.executed") {
+              const run = payload.payload || payload;
+              set((state) => ({
+                hookRuns: [run, ...state.hookRuns].slice(0, 40),
+              }));
             } else if (event_type === "hydrogen.dag.initialized") {
               get().updateDag(payload);
               set({ commandState: "executing" });

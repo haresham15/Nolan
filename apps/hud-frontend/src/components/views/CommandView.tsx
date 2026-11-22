@@ -206,7 +206,7 @@ export function CommandView() {
                 <div className="flex items-center justify-between gap-4 mb-1.5 text-xs font-mono text-neutral-400 select-none">
                   <div className="flex items-center gap-2">
                     <span className="font-semibold text-neutral-300">
-                      {isUser ? "You" : isSubagent ? "Subagent Node" : "J.A.R.V.I.S."}
+                      {isUser ? "Nunu" : isSubagent ? "Subagent Node" : "Nolan"}
                     </span>
                     {msg.modelBadge && (
                       <span className="text-[10px] px-1.5 py-0.2 rounded bg-jarvis-cyan/10 text-jarvis-cyan border border-jarvis-cyan/30">

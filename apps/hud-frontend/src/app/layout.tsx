@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Project J.A.R.V.I.S. — Command Deck HUD",
-  description: "Personal Desktop AI Orchestrator, Smart Home Hub & Multi-Agent Delegation Engine",
+  title: "Project N.O.L.A.N. — Command Deck HUD",
+  description: "N.O.L.A.N. — Nunu's Orchestrated Local Agent Network",
 };
 
 export default function RootLayout({

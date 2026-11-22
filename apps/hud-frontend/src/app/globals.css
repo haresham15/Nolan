@@ -9,6 +9,8 @@
     --text-primary: oklch(0.97 0.005 235);
     --text-secondary: oklch(0.72 0.015 235);
     --text-muted: oklch(0.50 0.020 235);
+    --accent-cyan: oklch(0.66 0.15 235);
+    --focus-amber: oklch(0.76 0.13 75);
   }
 
   body {
@@ -18,6 +20,32 @@
     overflow-x: hidden;
     user-select: none;
   }
+}
+
+/* Native accessible switch control styling (modern-web-guidance: switch) */
+input[type="checkbox"][switch] {
+  accent-color: var(--accent-cyan);
+  margin: 0;
+  width: 2.25rem;
+  height: 1.25rem;
+  cursor: pointer;
+}
+
+input[type="checkbox"][switch]:focus-visible {
+  outline: 3px solid var(--focus-amber);
+  outline-offset: 4px;
+}
+
+/* Native modal dialog scroll containment & backdrop (modern-web-guidance: dialog) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: oklch(0.10 0.014 235 / 0.78);
+  backdrop-filter: blur(6px);
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 /* Custom scrollbar for tactical HUD */

@@ -1,13 +1,13 @@
 """
 Local Wake-Word Detection Engine (OpenWakeWord & Porcupine)
-Continuously listens for "Hey Jarvis" or "Jarvis" with <1% CPU usage.
+Continuously listens for "Hey Nolan" or "Nolan" with <1% CPU usage.
 """
 import time
 from typing import Callable, Optional
 
 
 class WakeWordDetector:
-    def __init__(self, model_name: str = "hey_jarvis", sensitivity: float = 0.65):
+    def __init__(self, model_name: str = "hey_nolan", sensitivity: float = 0.65):
         self.model_name = model_name
         self.sensitivity = sensitivity
         self.is_listening = False
