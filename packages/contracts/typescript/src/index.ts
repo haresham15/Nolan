@@ -99,3 +99,87 @@ export interface WebSocketEvent<T = any> {
   timestamp: string;
   payload: T;
 }
+
+export enum A2APerformative {
+  DELEGATE = "DELEGATE",
+  CRITIQUE = "CRITIQUE",
+  REQUEST_CONTEXT = "REQUEST_CONTEXT",
+  ARTIFACT_HANDOFF = "ARTIFACT_HANDOFF",
+  ESCALATE = "ESCALATE",
+}
+
+export interface A2AGuardrails {
+  hop_count: number;
+  max_hops: number;
+  remaining_token_budget: number;
+}
+
+export interface A2APayload {
+  summary: string;
+  artifact_uris: string[];
+  expected_output: string;
+  intent_hash: string;
+}
+
+export interface A2AMessageEnvelope {
+  msg_id: string;
+  thread_id: string;
+  from_agent: string;
+  to_agent: string;
+  performative: A2APerformative;
+  payload: A2APayload;
+  guardrails: A2AGuardrails;
+  timestamp: string;
+}
+
+export interface AgentCapabilityManifest {
+  agent_id: string;
+  display_name: string;
+  skills: string[];
+  cost_tier: string;
+  avg_latency_ms: number;
+  online_status: boolean;
+  max_context_tokens: number;
+  endpoint?: string;
+  last_heartbeat_at?: string;
+  metadata?: Record<string, any>;
+}
+
+export enum ComputerUseTier {
+  TIER_0_SAFE = 0,
+  TIER_1_SOFT = 1,
+  TIER_2_AMBER = 2,
+  TIER_3_CRITICAL = 3,
+}
+
+export interface ComputerUseAction {
+  action_id: string;
+  action_type: string;
+  target_label: string;
+  window_title: string;
+  app_bridge?: string;
+  payload: Record<string, any>;
+  tier: ComputerUseTier;
+  hard_blocked: boolean;
+  coordinates?: { x: number; y: number };
+  thread_id?: string;
+  created_at: string;
+}
+
+export interface ThreadSnapshotRecord {
+  id: string;
+  thread_id: string;
+  repo_path?: string;
+  snapshot: Record<string, any>;
+  reverted: boolean;
+  created_at: string;
+}
+
+export interface BlackboardArtifactRecord {
+  uri: string;
+  thread_id: string;
+  artifact_type: string;
+  file_path: string;
+  metadata: Record<string, any>;
+  created_at: string;
+}

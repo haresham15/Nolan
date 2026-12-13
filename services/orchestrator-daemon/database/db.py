@@ -685,5 +685,214 @@ class LocalDatabase:
                 "degraded_mode": hourly_used >= hourly_limit or daily_used >= daily_limit,
             }
 
+    # --- A2A Messages, Blackboard Artifacts & Thread Time-Travel Snapshots ---
+
+    def save_a2a_message(
+        self,
+        message: Any,
+        accepted: bool = True,
+        rejection_reason: Optional[str] = None,
+    ) -> str:
+        data = message.model_dump() if hasattr(message, "model_dump") else dict(message)
+        msg_id = data.get("msg_id") or f"a2a_{uuid.uuid4().hex[:8]}"
+        payload = data.get("payload") or {}
+        guardrails = data.get("guardrails") or {}
+        performative = data["performative"]
+        performative_str = performative.value if hasattr(performative, "value") else str(performative)
+        intent_hash = payload.get("intent_hash") or data.get("intent_hash") or ""
+        hop_count = int(guardrails.get("hop_count", data.get("hop_count", 1)))
+        max_hops = int(guardrails.get("max_hops", data.get("max_hops", 4)))
+        remaining_budget = int(guardrails.get("remaining_token_budget", data.get("remaining_token_budget", 12000)))
+
+        with self._write_lock, self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO a2a_messages (
+                    msg_id, thread_id, from_agent, to_agent, performative,
+                    payload_json, intent_hash, hop_count, max_hops,
+                    remaining_token_budget, accepted, rejection_reason
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(msg_id) DO UPDATE SET
+                    payload_json = excluded.payload_json,
+                    intent_hash = excluded.intent_hash,
+                    hop_count = excluded.hop_count,
+                    max_hops = excluded.max_hops,
+                    remaining_token_budget = excluded.remaining_token_budget,
+                    accepted = excluded.accepted,
+                    rejection_reason = excluded.rejection_reason
+                """,
+                (
+                    msg_id,
+                    data["thread_id"],
+                    data["from_agent"],
+                    data["to_agent"],
+                    performative_str,
+                    json.dumps(payload, default=str),
+                    intent_hash,
+                    hop_count,
+                    max_hops,
+                    remaining_budget,
+                    1 if accepted else 0,
+                    rejection_reason,
+                ),
+            )
+            conn.commit()
+        return msg_id
+
+    def list_a2a_messages(
+        self,
+        thread_id: Optional[str] = None,
+        limit: int = 100,
+        accepted_only: bool = False,
+    ) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            sql = "SELECT * FROM a2a_messages"
+            conditions: List[str] = []
+            params: List[Any] = []
+            if thread_id:
+                conditions.append("thread_id = ?")
+                params.append(thread_id)
+            if accepted_only:
+                conditions.append("accepted = 1")
+            if conditions:
+                sql += " WHERE " + " AND ".join(conditions)
+            if thread_id:
+                sql += " ORDER BY created_at ASC, rowid ASC LIMIT ?"
+            else:
+                sql += " ORDER BY created_at DESC, rowid DESC LIMIT ?"
+            params.append(int(limit))
+            rows = conn.execute(sql, params).fetchall()
+            return [
+                {
+                    "msg_id": r["msg_id"],
+                    "thread_id": r["thread_id"],
+                    "from_agent": r["from_agent"],
+                    "to_agent": r["to_agent"],
+                    "performative": r["performative"],
+                    "payload": json.loads(r["payload_json"] or "{}"),
+                    "intent_hash": r["intent_hash"],
+                    "guardrails": {
+                        "hop_count": r["hop_count"],
+                        "max_hops": r["max_hops"],
+                        "remaining_token_budget": r["remaining_token_budget"],
+                    },
+                    "accepted": bool(r["accepted"]),
+                    "rejection_reason": r["rejection_reason"],
+                    "created_at": r["created_at"],
+                }
+                for r in rows
+            ]
+
+    def save_blackboard_artifact(
+        self,
+        uri: str,
+        thread_id: str,
+        artifact_type: str,
+        file_path: str,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        with self._write_lock, self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO blackboard_artifacts (uri, thread_id, artifact_type, file_path, metadata_json)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(uri) DO UPDATE SET
+                    thread_id = excluded.thread_id,
+                    artifact_type = excluded.artifact_type,
+                    file_path = excluded.file_path,
+                    metadata_json = excluded.metadata_json
+                """,
+                (uri, thread_id, artifact_type, file_path, json.dumps(metadata or {}, default=str)),
+            )
+            conn.commit()
+        return uri
+
+    def list_blackboard_artifacts(self, thread_id: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            if thread_id:
+                rows = conn.execute(
+                    "SELECT * FROM blackboard_artifacts WHERE thread_id = ? ORDER BY created_at ASC, rowid ASC LIMIT ?",
+                    (thread_id, int(limit)),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM blackboard_artifacts ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                    (int(limit),),
+                ).fetchall()
+            return [
+                {
+                    "uri": r["uri"],
+                    "thread_id": r["thread_id"],
+                    "artifact_type": r["artifact_type"],
+                    "file_path": r["file_path"],
+                    "metadata": json.loads(r["metadata_json"] or "{}"),
+                    "created_at": r["created_at"],
+                }
+                for r in rows
+            ]
+
+    def save_thread_snapshot(
+        self,
+        thread_id: str,
+        snapshot: Dict[str, Any],
+        repo_path: Optional[str] = None,
+        snapshot_id: Optional[str] = None,
+        reverted: bool = False,
+    ) -> str:
+        sid = snapshot_id or f"snap_{uuid.uuid4().hex[:10]}"
+        with self._write_lock, self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO thread_snapshots (id, thread_id, repo_path, snapshot_json, reverted)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    repo_path = COALESCE(excluded.repo_path, thread_snapshots.repo_path),
+                    snapshot_json = excluded.snapshot_json,
+                    reverted = excluded.reverted
+                """,
+                (sid, thread_id, repo_path, json.dumps(snapshot, default=str), 1 if reverted else 0),
+            )
+            conn.commit()
+        return sid
+
+    def get_thread_snapshots(self, thread_id: str, include_reverted: bool = True) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            if include_reverted:
+                rows = conn.execute(
+                    "SELECT * FROM thread_snapshots WHERE thread_id = ? ORDER BY created_at ASC, rowid ASC",
+                    (thread_id,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM thread_snapshots WHERE thread_id = ? AND reverted = 0 ORDER BY created_at ASC, rowid ASC",
+                    (thread_id,),
+                ).fetchall()
+            return [
+                {
+                    "id": r["id"],
+                    "thread_id": r["thread_id"],
+                    "repo_path": r["repo_path"],
+                    "snapshot": json.loads(r["snapshot_json"] or "{}"),
+                    "reverted": bool(r["reverted"]),
+                    "created_at": r["created_at"],
+                }
+                for r in rows
+            ]
+
+    def mark_thread_reverted(self, thread_id: str, snapshot_id: Optional[str] = None) -> bool:
+        with self._write_lock, self._get_connection() as conn:
+            if snapshot_id:
+                cur = conn.execute(
+                    "UPDATE thread_snapshots SET reverted = 1 WHERE thread_id = ? AND id = ?",
+                    (thread_id, snapshot_id),
+                )
+            else:
+                cur = conn.execute(
+                    "UPDATE thread_snapshots SET reverted = 1 WHERE thread_id = ?",
+                    (thread_id,),
+                )
+            conn.commit()
+            return cur.rowcount > 0
+
 
 db = LocalDatabase()

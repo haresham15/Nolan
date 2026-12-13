@@ -3,7 +3,8 @@ Project J.A.R.V.I.S. Core Contracts & Schemas
 """
 from enum import Enum, IntEnum
 from typing import Dict, List, Optional, Any, Union
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
+import hashlib
 import uuid
 from datetime import datetime, timezone
 
@@ -309,3 +310,92 @@ class WatcherStatus(BaseModel):
     error_count: int = 0
     last_error: Optional[str] = None
     events_emitted: int = 0
+
+
+# --- A2A Bus, Blackboard Vault, Capability Registry, Computer Use & Time-Travel Contracts ---
+
+class A2APerformative(str, Enum):
+    DELEGATE = "DELEGATE"
+    CRITIQUE = "CRITIQUE"
+    REQUEST_CONTEXT = "REQUEST_CONTEXT"
+    ARTIFACT_HANDOFF = "ARTIFACT_HANDOFF"
+    ESCALATE = "ESCALATE"
+
+
+class A2AGuardrails(BaseModel):
+    hop_count: int = Field(default=1, ge=1)
+    max_hops: int = Field(default=4, ge=1)
+    remaining_token_budget: int = Field(default=12000, ge=0)
+
+
+class A2APayload(BaseModel):
+    summary: str
+    artifact_uris: List[str] = Field(default_factory=list)
+    expected_output: str = ""
+    intent_hash: str = ""
+
+    @field_validator("intent_hash", mode="before")
+    @classmethod
+    def _coerce_none_intent_hash(cls, v: Any) -> str:
+        return "" if v is None else str(v)
+
+    @model_validator(mode="after")
+    def _compute_intent_hash(self) -> "A2APayload":
+        if not self.intent_hash:
+            raw = f"{self.summary}|{self.expected_output}".encode("utf-8")
+            self.intent_hash = hashlib.sha256(raw).hexdigest()[:16]
+        return self
+
+
+class A2AMessageEnvelope(BaseModel):
+    msg_id: str = Field(default_factory=lambda: f"a2a_{uuid.uuid4().hex[:8]}")
+    thread_id: str
+    from_agent: str
+    to_agent: str
+    performative: A2APerformative
+    payload: A2APayload
+    guardrails: A2AGuardrails = Field(default_factory=A2AGuardrails)
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class AgentCapabilityManifest(BaseModel):
+    agent_id: str
+    display_name: str = ""
+    skills: List[str] = Field(default_factory=list)
+    cost_tier: str = "LOCAL_FREE"  # LOCAL_FREE | LOW | MEDIUM | HIGH
+    avg_latency_ms: float = 0.0
+    online_status: bool = True
+    max_context_tokens: int = 32768
+    endpoint: Optional[str] = None
+    last_heartbeat_at: Optional[datetime] = Field(default_factory=lambda: datetime.now(timezone.utc))
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+class ComputerUseTier(IntEnum):
+    TIER_0_SAFE = 0
+    TIER_1_SOFT = 1
+    TIER_2_AMBER = 2
+    TIER_3_CRITICAL = 3
+
+
+class ComputerUseAction(BaseModel):
+    action_id: str = Field(default_factory=lambda: f"cu_{uuid.uuid4().hex[:8]}")
+    action_type: str
+    target_label: str = ""
+    window_title: str = ""
+    app_bridge: Optional[str] = None
+    payload: Dict[str, Any] = Field(default_factory=dict)
+    tier: ComputerUseTier = ComputerUseTier.TIER_0_SAFE
+    hard_blocked: bool = False
+    coordinates: Optional[Dict[str, int]] = None
+    thread_id: Optional[str] = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class ThreadSnapshotRecord(BaseModel):
+    id: str = Field(default_factory=lambda: f"snap_{uuid.uuid4().hex[:10]}")
+    thread_id: str
+    repo_path: Optional[str] = None
+    snapshot: Dict[str, Any] = Field(default_factory=dict)
+    reverted: bool = False
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

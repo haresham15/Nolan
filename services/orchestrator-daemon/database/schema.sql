@@ -170,3 +170,44 @@ CREATE INDEX IF NOT EXISTS idx_notifications_status_created ON notifications (ac
 CREATE INDEX IF NOT EXISTS idx_voice_calls_started ON voice_calls (started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_token_ledger_created ON token_usage_ledger (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_semantic_cache_ns_exp ON semantic_cache (namespace, expires_at);
+
+-- A2A Bus, Blackboard Artifact Vault & Thread Time-Travel Snapshots
+
+CREATE TABLE IF NOT EXISTS a2a_messages (
+    msg_id TEXT PRIMARY KEY,
+    thread_id TEXT NOT NULL,
+    from_agent TEXT NOT NULL,
+    to_agent TEXT NOT NULL,
+    performative TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    intent_hash TEXT NOT NULL,
+    hop_count INTEGER NOT NULL DEFAULT 1,
+    max_hops INTEGER NOT NULL DEFAULT 4,
+    remaining_token_budget INTEGER NOT NULL DEFAULT 12000,
+    accepted INTEGER NOT NULL DEFAULT 1,
+    rejection_reason TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS blackboard_artifacts (
+    uri TEXT PRIMARY KEY,
+    thread_id TEXT NOT NULL,
+    artifact_type TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS thread_snapshots (
+    id TEXT PRIMARY KEY,
+    thread_id TEXT NOT NULL,
+    repo_path TEXT,
+    snapshot_json TEXT NOT NULL DEFAULT '{}',
+    reverted INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_a2a_messages_thread_created ON a2a_messages (thread_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_a2a_messages_cycle ON a2a_messages (thread_id, from_agent, to_agent, intent_hash);
+CREATE INDEX IF NOT EXISTS idx_blackboard_thread_created ON blackboard_artifacts (thread_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_thread_snapshots_thread_created ON thread_snapshots (thread_id, created_at ASC);
