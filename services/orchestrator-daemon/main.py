@@ -64,6 +64,7 @@ from hydrogen_router import HydrogenRouter
 from hydrogen_router.ast_slicer import ast_slicer
 from integrations import (
     ComputerActionRequest,
+    clipboard_pipe,
     computer_use,
     git_engine,
     glazewm,
@@ -296,6 +297,7 @@ def _wire_subsystems():
     homelab_watchdog.bind_broadcast(manager.broadcast)
     computer_use.bind_broadcast(manager.broadcast)
     time_travel.bind_broadcast(manager.broadcast)
+    clipboard_pipe.bind_broadcast(manager.broadcast)
 
 
 async def _telegram_handle_command(text: str) -> str:
@@ -334,6 +336,8 @@ async def lifespan(_app: FastAPI):
     await watcher_supervisor.start_all()
     await notification_router.telegram.start_polling()
     await homelab_watchdog.start()
+    if os.environ.get("NOLAN_ENABLE_CLIPBOARD_POLL") == "1":
+        await clipboard_pipe.start()
     _window_push_task = asyncio.create_task(_window_delta_broadcaster())
     try:
         yield
@@ -342,6 +346,7 @@ async def lifespan(_app: FastAPI):
             _window_push_task.cancel()
         _computer_use_transient_count = 0
         _computer_use_persistent_session = False
+        await clipboard_pipe.stop()
         await computer_use.shutdown()
         await homelab_watchdog.stop()
         await notification_router.stop()
@@ -1468,6 +1473,12 @@ class ThreadSnapshotRequest(BaseModel):
     metadata: Optional[Dict[str, Any]] = None
 
 
+class ClipboardDispatchRequest(BaseModel):
+    target_capability: str = "local_inference"
+    instruction: str = ""
+    text: Optional[str] = None
+
+
 @app.get("/api/v1/artifacts/blackboard/{thread_id}")
 async def list_blackboard_thread_artifacts(thread_id: str):
     try:
@@ -1623,6 +1634,32 @@ async def revert_thread_endpoint(thread_id: str):
     if not tid:
         raise HTTPException(status_code=400, detail="thread_id must be non-empty.")
     return await time_travel.revert_thread_async(tid)
+
+
+@app.get("/api/v1/clipboard/latest")
+async def get_latest_clipboard_item():
+    return {
+        "success": True,
+        "item": clipboard_pipe.latest(),
+        "history": clipboard_pipe.history(),
+    }
+
+
+@app.post("/api/v1/clipboard/dispatch")
+async def dispatch_clipboard_item(req: ClipboardDispatchRequest):
+    try:
+        result = await clipboard_pipe.dispatch_latest(
+            target_capability=req.target_capability,
+            instruction=req.instruction,
+            text=req.text,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not result.get("success"):
+        err_msg = str(result.get("error") or "Clipboard dispatch failed.")
+        if "empty" in err_msg.lower():
+            raise HTTPException(status_code=400, detail=err_msg)
+    return result
 
 
 @app.get("/api/v1/workspace/tasks/history")
