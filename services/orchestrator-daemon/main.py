@@ -82,7 +82,7 @@ from neon import (
     skill_loader,
 )
 from protocols.protocol_engine import protocol_engine
-from security import keyring_bridge, permission_engine, scrubber
+from security import keyring_bridge, permission_engine, scrubber, time_travel
 from telemetry.hardware import hardware_monitor
 from telemetry.window_tracker import window_tracker
 from voice_pipeline import stt_engine, wispr_flow_engine
@@ -295,6 +295,7 @@ def _wire_subsystems():
     )
     homelab_watchdog.bind_broadcast(manager.broadcast)
     computer_use.bind_broadcast(manager.broadcast)
+    time_travel.bind_broadcast(manager.broadcast)
 
 
 async def _telegram_handle_command(text: str) -> str:
@@ -1460,6 +1461,13 @@ class ScoutVerifyWorkflowRequest(BaseModel):
     goal: str
 
 
+class ThreadSnapshotRequest(BaseModel):
+    paths: List[str] = Field(default_factory=list)
+    ui_actions: Optional[List[Dict[str, Any]]] = None
+    repo_path: Optional[str] = None
+    metadata: Optional[Dict[str, Any]] = None
+
+
 @app.get("/api/v1/artifacts/blackboard/{thread_id}")
 async def list_blackboard_thread_artifacts(thread_id: str):
     try:
@@ -1568,6 +1576,42 @@ async def run_a2a_scout_verify_workflow(req: ScoutVerifyWorkflowRequest):
     if result.get("status") == "FAILED" and "not found" in str(result.get("error", "")).lower():
         raise HTTPException(status_code=404, detail=result.get("error"))
     return {"success": result.get("status") == "VERIFIED", **result}
+
+
+@app.get("/api/v1/threads/{thread_id}/snapshots")
+async def get_thread_snapshots_endpoint(thread_id: str, include_reverted: bool = True):
+    snapshots = await asyncio.to_thread(
+        time_travel.list_snapshots,
+        thread_id,
+        include_reverted,
+    )
+    return {
+        "success": True,
+        "thread_id": thread_id,
+        "snapshots": snapshots,
+        "total_count": len(snapshots),
+    }
+
+
+@app.post("/api/v1/threads/{thread_id}/snapshots")
+async def create_thread_snapshot_endpoint(thread_id: str, req: ThreadSnapshotRequest):
+    try:
+        snapshot_id = await asyncio.to_thread(
+            time_travel.capture_file_snapshots,
+            thread_id,
+            req.paths,
+            req.ui_actions,
+            req.repo_path,
+            req.metadata,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"success": True, "thread_id": thread_id, "snapshot_id": snapshot_id}
+
+
+@app.post("/api/v1/threads/{thread_id}/revert")
+async def revert_thread_endpoint(thread_id: str):
+    return await time_travel.revert_thread_async(thread_id)
 
 
 @app.get("/api/v1/workspace/tasks/history")
