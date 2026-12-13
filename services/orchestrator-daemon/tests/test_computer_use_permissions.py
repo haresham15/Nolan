@@ -61,6 +61,7 @@ def test_computer_use_tier_mapping_tiers_0_to_2():
     for action, label, win in [
         ("click", "Publish Post", "Dia"),
         ("click", "Confirm Purchase", "Stripe"),
+        ("click", "Buy Now", "Order Summary"),
         ("click", "Send Email", "Outlook"),
         ("submit", "Order Form", "Chrome"),
         ("click", "Yes", "User Account Control (UAC)"),
@@ -156,6 +157,21 @@ def test_tier_3_hard_blocked_gate_cannot_be_queued_or_approved():
             tool_name="uia_read",
             payload={"window_title": "1Password"},
         )
+    assert len(eng.pending_gates) == 0
+    # 2b. create_gate refuses computer_use Tier-3 payload even if caller passes tier=TIER_2_AMBER
+    for cu_tool, cu_payload in [
+        ("uia_read", {"target_label": "Copy Password", "window_title": "1Password - Vault"}),
+        ("click", {"target_label": "Place Order", "window_title": "Robinhood"}),
+        ("cli", {"target_label": "Remove-Item C:\\Windows\\System32\\drivers", "window_title": "PowerShell"}),
+    ]:
+        with pytest.raises(ValueError):
+            eng.create_gate(
+                dag_id="dag-cu-downgraded-tier",
+                tier=PermissionTier.TIER_2_AMBER,
+                mcp_server="computer_use",
+                tool_name=cu_tool,
+                payload=cu_payload,
+            )
     assert len(eng.pending_gates) == 0
 
     # 3. resolve_gate refuses to approve a hard-blocked gate even if manually inserted

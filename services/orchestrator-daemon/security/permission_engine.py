@@ -75,7 +75,7 @@ _TRADE_VERB_RE = re.compile(r"(?<![a-z0-9])(buy|sell)(?![a-z0-9])", re.IGNORECAS
 _BROKERAGE_CONTEXT_RE = re.compile(
     r"(?<![a-z0-9])("
     r"brokerage|bank|banking|trading|trade|stock|stocks|equity|equities|options|"
-    r"shares|portfolio|checking|savings|wire|ach|order|ticker|nasdaq|nyse|"
+    r"shares|portfolio|checking|savings|wire|ach|ticker|nasdaq|nyse|"
     r"vanguard|ameritrade|webull|ibkr|interactive\s+brokers|coinbase|kraken|"
     r"binance|merrill|citibank|wells\s+fargo|capital\s+one|morgan\s+stanley|goldman"
     r")(?![a-z0-9])",
@@ -99,7 +99,7 @@ _REGISTRY_MUTATION_VERB_RE = re.compile(
     re.IGNORECASE,
 )
 _TIER2_ALWAYS_RE = re.compile(r"(?<![a-z0-9])(uac|user\s+account\s+control)(?![a-z0-9])", re.IGNORECASE)
-_TIER2_ACTION_RE = re.compile(r"(?<![a-z0-9])(send|submit|publish|purchase)(?![a-z0-9])", re.IGNORECASE)
+_TIER2_ACTION_RE = re.compile(r"(?<![a-z0-9])(send|submit|publish|purchase|buy)(?![a-z0-9])", re.IGNORECASE)
 
 
 class PermissionEngine:
@@ -301,6 +301,15 @@ class PermissionEngine:
             "reason": f"Tier-2 Amber Gate: unrecognized computer action '{action_norm or 'unknown'}'.",
         }
 
+    def _is_computer_use_payload_hard_blocked(self, tool_name: str, payload: Dict[str, Any]) -> bool:
+        classification = self.classify_computer_action(
+            action_type=tool_name,
+            target_label=str(payload.get("target_label", "")),
+            window_title=str(payload.get("window_title", "")),
+            payload=payload,
+        )
+        return bool(classification.get("hard_blocked"))
+
     def _is_gate_hard_blocked(self, gate: PermissionGateRequest) -> bool:
         if gate.gate_id in self._hard_blocked_gates:
             return True
@@ -312,13 +321,7 @@ class PermissionEngine:
         if (gate.mcp_server or "").strip().lower() in _COMPUTER_USE_SERVERS:
             if gate.tier == PermissionTier.TIER_3_CRITICAL:
                 return True
-            classification = self.classify_computer_action(
-                action_type=gate.tool_name,
-                target_label=str(payload.get("target_label", "")),
-                window_title=str(payload.get("window_title", "")),
-                payload=payload,
-            )
-            if classification.get("hard_blocked"):
+            if self._is_computer_use_payload_hard_blocked(gate.tool_name, payload):
                 return True
         return False
 
@@ -336,8 +339,17 @@ class PermissionEngine:
         hard_blocked: bool = False,
     ) -> PermissionGateRequest:
         is_computer_use = (mcp_server or "").strip().lower() in _COMPUTER_USE_SERVERS
-        payload_hard_blocked = isinstance(payload, dict) and payload.get("hard_blocked") is True
-        if hard_blocked or payload_hard_blocked or (is_computer_use and tier == PermissionTier.TIER_3_CRITICAL):
+        payload_dict = payload if isinstance(payload, dict) else {}
+        payload_hard_blocked = payload_dict.get("hard_blocked") is True
+        computer_use_classified_blocked = (
+            is_computer_use and self._is_computer_use_payload_hard_blocked(tool_name, payload_dict)
+        )
+        if (
+            hard_blocked
+            or payload_hard_blocked
+            or (is_computer_use and tier == PermissionTier.TIER_3_CRITICAL)
+            or computer_use_classified_blocked
+        ):
             raise ValueError(
                 f"Tier-3 computer-use action '{tool_name}' is hard-blocked and cannot be queued for approval."
             )
