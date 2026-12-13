@@ -64,7 +64,17 @@ from hydrogen_router import HydrogenRouter
 from hydrogen_router.ast_slicer import ast_slicer
 from integrations import git_engine, glazewm, screen_capture
 from mcp.client_pool import mcp_pool
-from neon import a2a_bus, capability_registry, dia_bridge, mcp_hub, native_tools, neon_orchestrator, serialize_manifest, skill_loader
+from neon import (
+    a2a_bus,
+    capability_registry,
+    dia_bridge,
+    mcp_hub,
+    native_tools,
+    neon_orchestrator,
+    run_scout_builder_verifier,
+    serialize_manifest,
+    skill_loader,
+)
 from protocols.protocol_engine import protocol_engine
 from security import keyring_bridge, permission_engine, scrubber
 from telemetry.hardware import hardware_monitor
@@ -1268,6 +1278,13 @@ class CapabilityHeartbeatRequest(BaseModel):
     cost_tier: Optional[str] = None
 
 
+class ScoutVerifyWorkflowRequest(BaseModel):
+    thread_id: Optional[str] = None
+    repo_file: str
+    target_symbols: Optional[List[str]] = None
+    goal: str
+
+
 @app.get("/api/v1/artifacts/blackboard/{thread_id}")
 async def list_blackboard_thread_artifacts(thread_id: str):
     try:
@@ -1355,6 +1372,27 @@ async def get_a2a_thread_messages(
         "messages": messages,
         "total_count": len(messages),
     }
+
+
+@app.post("/api/v1/a2a/workflows/scout_verify")
+async def run_a2a_scout_verify_workflow(req: ScoutVerifyWorkflowRequest):
+    repo_file = req.repo_file.strip()
+    goal = req.goal.strip()
+    if not repo_file or not goal:
+        raise HTTPException(status_code=400, detail="Fields 'repo_file' and 'goal' are required.")
+    tid = (req.thread_id or "").strip() or f"t_sbv_{uuid.uuid4().hex[:8]}"
+    try:
+        result = await run_scout_builder_verifier(
+            thread_id=tid,
+            repo_file=repo_file,
+            target_symbols=req.target_symbols,
+            goal=goal,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    if result.get("status") == "FAILED" and "not found" in str(result.get("error", "")).lower():
+        raise HTTPException(status_code=404, detail=result.get("error"))
+    return {"success": result.get("status") == "VERIFIED", **result}
 
 
 @app.get("/api/v1/workspace/tasks/history")

@@ -16,8 +16,16 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 from adapters.homelab_watchdog import homelab_watchdog
-from contracts.schemas import PermissionResolution
+from contracts.schemas import (
+    A2AGuardrails,
+    A2AMessageEnvelope,
+    A2APayload,
+    A2APerformative,
+    PermissionResolution,
+)
 from database.db import db
+from workspace.blackboard import blackboard_vault
+from .a2a_bus import a2a_bus
 from .hydrogen_runtime import HydrogenProfile, HydrogenWorker, WorkerResult, WorkerStepCall
 from .skill_loader import skill_loader
 
@@ -56,6 +64,55 @@ class NeonOrchestrator:
     async def _emit(self, event_type: str, payload: Dict[str, Any]):
         if self._broadcast:
             await self._broadcast(event_type, payload)
+
+    async def _emit_handoff_envelopes(
+        self,
+        plan: ExecutionPlan,
+        completed_step: PlanStep,
+        wres: WorkerResult,
+        remaining: List[PlanStep],
+    ) -> None:
+        if wres.status != "COMPLETED":
+            return
+        dependents = [s for s in remaining if completed_step.task_id in s.dependencies]
+        if not dependents:
+            return
+        try:
+            artifact_uris: List[str] = [
+                str(a["uri"]) for a in wres.artifacts if isinstance(a, dict) and isinstance(a.get("uri"), str)
+            ]
+            if not artifact_uris:
+                rec = blackboard_vault.write_artifact(
+                    thread_id=plan.plan_id,
+                    name=f"{completed_step.task_id}_handoff.json",
+                    artifact_type="worker_handoff",
+                    content={
+                        "plan_id": plan.plan_id,
+                        "task_id": completed_step.task_id,
+                        "profile": completed_step.profile.value,
+                        "summary": wres.summary,
+                        "artifacts": wres.artifacts,
+                    },
+                    metadata={"task_id": completed_step.task_id, "profile": completed_step.profile.value},
+                )
+                artifact_uris = [rec["uri"]]
+
+            for downstream in dependents:
+                env = A2AMessageEnvelope(
+                    thread_id=plan.plan_id,
+                    from_agent=completed_step.profile.value,
+                    to_agent=downstream.profile.value,
+                    performative=A2APerformative.ARTIFACT_HANDOFF,
+                    payload=A2APayload(
+                        summary=wres.summary or f"Artifact handoff from {completed_step.task_id}",
+                        artifact_uris=artifact_uris,
+                        expected_output=downstream.title,
+                    ),
+                    guardrails=A2AGuardrails(hop_count=1, max_hops=4),
+                )
+                await a2a_bus.publish(env)
+        except Exception as exc:
+            print(f"[NeonOrchestrator] Warning: A2A handoff emission failed: {exc}")
 
     def classify_path(self, goal: str) -> str:
         low = goal.lower()
@@ -193,6 +250,8 @@ class NeonOrchestrator:
             for step, wres in zip(ready, wave_results):
                 results_by_task[step.task_id] = wres
                 remaining.remove(step)
+                if wres.status == "COMPLETED":
+                    await self._emit_handoff_envelopes(plan, step, wres, remaining)
                 if wres.status == "WAITING_APPROVAL" and wres.pending_gate_id:
                     paused_gate_id = wres.pending_gate_id
                     self._paused_workers[paused_gate_id] = {
@@ -285,6 +344,7 @@ class NeonOrchestrator:
             }
 
         # Continue executing remaining downstream DAG steps
+        await self._emit_handoff_envelopes(plan, step, wres, remaining)
         while remaining and wres.status == "COMPLETED":
             ready = [s for s in remaining if all(dep in results_by_task and results_by_task[dep].status == "COMPLETED" for dep in s.dependencies)]
             if not ready:
@@ -306,6 +366,8 @@ class NeonOrchestrator:
             for s, wr in zip(ready, wave_res):
                 results_by_task[s.task_id] = wr
                 remaining.remove(s)
+                if wr.status == "COMPLETED":
+                    await self._emit_handoff_envelopes(plan, s, wr, remaining)
                 if wr.status == "WAITING_APPROVAL" and wr.pending_gate_id:
                     next_pause = True
                     self._paused_workers[wr.pending_gate_id] = {

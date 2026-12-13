@@ -24,6 +24,8 @@ from agents.agent_matrix import dispatcher
 from database.db import db
 from mcp.client_pool import mcp_pool
 from mcp_bridges.model_mcp_adapters import subprocess_registry
+from neon.a2a_bus import a2a_bus
+from neon.a2a_workflows import peer_review_tier2_payload
 from protocols.protocol_engine import protocol_engine
 from security import permission_engine
 
@@ -202,14 +204,54 @@ class DagExecutor:
                     None,
                 )
                 if gated_node is not None:
+                    gate_mcp_server = gated_node.input_payload.get("mcp_server", "mcp-antigravity")
+                    gate_tool_name = gated_node.input_payload.get("task", "git_diff_approval")
+                    gate_payload = {
+                        **(gated_node.input_payload or {}),
+                        "node_id": gated_node.node_id,
+                        "title": gated_node.title,
+                        "prompt": scrubbed_prompt[:240],
+                    }
+                    if gated_node.permission_tier == PermissionTier.TIER_2_AMBER:
+                        verdict = await peer_review_tier2_payload(
+                            thread_id=dag.dag_id,
+                            tool_name=str(gate_tool_name),
+                            payload=gate_payload,
+                        )
+                        if not verdict.get("approved_for_drawer", False):
+                            gated_node.status = NodeStatus.FAILED
+                            gated_node.output_result = (
+                                f"Blocked by A2A Peer-Review Gate ({verdict.get('reason', 'POLICY_VIOLATION')}): "
+                                f"{str(verdict.get('redacted_payload', ''))[:240]}"
+                            )
+                            dag.status = NodeStatus.FAILED
+                            dag.active_node_id = gated_node.node_id
+                            await self._emit("hydrogen.dag.node_update", gated_node.model_dump(mode="json"))
+                            if a2a_bus._broadcast is not self._broadcast:
+                                await self._emit(
+                                    "a2a.escalation",
+                                    {
+                                        "thread_id": dag.dag_id,
+                                        "from_agent": verdict.get("reviewer_agent", "homelab-qwen-35b"),
+                                        "to_agent": "hud-operator",
+                                        "performative": "ESCALATE",
+                                        "reason": verdict.get("reason", "PEER_REVIEW_BLOCKED"),
+                                        "redactions": verdict.get("redactions", 0),
+                                        "rule_violations": verdict.get("rule_violations", []),
+                                        "redacted_preview": verdict.get("redacted_payload"),
+                                    },
+                                )
+                            voice_speech = "Peer-review gate blocked an unsafe Tier-2 payload before user confirmation, sir."
+                            break
+
                     gated_node.status = NodeStatus.PAUSED_AT_GATE
                     dag.status = NodeStatus.PAUSED_AT_GATE
                     dag.active_node_id = gated_node.node_id
                     gate = permission_engine.create_gate(
                         dag_id=dag.dag_id,
                         tier=gated_node.permission_tier,
-                        mcp_server=gated_node.input_payload.get("mcp_server", "mcp-antigravity"),
-                        tool_name=gated_node.input_payload.get("task", "git_diff_approval"),
+                        mcp_server=gate_mcp_server,
+                        tool_name=gate_tool_name,
                         payload={"node_id": gated_node.node_id, "title": gated_node.title, "prompt": scrubbed_prompt[:240]},
                         explanation=f"Action '{gated_node.title}' requires explicit authorization.",
                     )
