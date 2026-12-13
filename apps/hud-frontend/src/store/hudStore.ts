@@ -175,6 +175,142 @@ export type ActiveRoute =
   | "integrations"
   | "settings";
 
+export type WorkspaceId = "mission" | "work" | "fleet" | "system";
+export type MissionSubTab = "orb" | "command" | "overview" | "screen";
+export type WorkSubTab = "repos" | "study" | "diff";
+export type FleetSubTab = "a2a" | "runs" | "agents" | "autonomy";
+export type SystemSubTab = "memory" | "integrations" | "environment" | "settings";
+export type WorkspaceSubTab = MissionSubTab | WorkSubTab | FleetSubTab | SystemSubTab;
+
+export interface WorkspaceSubTabsMap {
+  mission: MissionSubTab;
+  work: WorkSubTab;
+  fleet: FleetSubTab;
+  system: SystemSubTab;
+}
+
+export const LEGACY_ROUTE_MAP: Record<string, { workspace: WorkspaceId; subTab?: string }> = {
+  overview: { workspace: "mission", subTab: "overview" },
+  orb: { workspace: "mission", subTab: "orb" },
+  command: { workspace: "mission", subTab: "command" },
+  projects: { workspace: "work", subTab: "repos" },
+  study: { workspace: "work", subTab: "study" },
+  runs: { workspace: "fleet", subTab: "runs" },
+  agents: { workspace: "fleet", subTab: "agents" },
+  autonomy: { workspace: "fleet", subTab: "autonomy" },
+  memory: { workspace: "system", subTab: "memory" },
+  integrations: { workspace: "system", subTab: "integrations" },
+  environment: { workspace: "system", subTab: "environment" },
+  settings: { workspace: "system", subTab: "settings" },
+};
+
+const WORKSPACE_IDS: ReadonlySet<string> = new Set<WorkspaceId>(["mission", "work", "fleet", "system"]);
+
+/**
+ * Resolves either a 4-workspace ID or a legacy v2.1 route string into a workspace + optional sub-tab.
+ */
+export function resolveWorkspaceRoute(route: string): { workspace: WorkspaceId; subTab?: string } {
+  if (WORKSPACE_IDS.has(route)) {
+    return { workspace: route as WorkspaceId };
+  }
+  const mapped = LEGACY_ROUTE_MAP[route];
+  if (mapped) {
+    return { ...mapped };
+  }
+  return { workspace: "mission" };
+}
+
+/**
+ * Determines whether the auto-hiding Contextual Action Drawer should open.
+ */
+export function shouldContextDrawerOpen(params: {
+  pendingGates: unknown[];
+  computerUseActive: boolean;
+  escalations: unknown[];
+}): boolean {
+  return params.pendingGates.length > 0 || params.computerUseActive || params.escalations.length > 0;
+}
+
+export type A2APerformative =
+  | "DELEGATE"
+  | "CRITIQUE"
+  | "REQUEST_CONTEXT"
+  | "ARTIFACT_HANDOFF"
+  | "ESCALATE";
+
+export interface A2AMessagePayload {
+  summary: string;
+  artifact_uris: string[];
+  expected_output?: string;
+  intent_hash?: string;
+  [key: string]: any;
+}
+
+export interface A2AGuardrails {
+  hop_count: number;
+  max_hops: number;
+  remaining_token_budget: number;
+}
+
+export interface A2AMessage {
+  msg_id: string;
+  thread_id: string;
+  from_agent: string;
+  to_agent: string;
+  performative: A2APerformative;
+  payload: A2AMessagePayload;
+  guardrails: A2AGuardrails;
+  created_at: string;
+}
+
+export interface A2AEscalation {
+  msg_id?: string;
+  thread_id?: string;
+  from_agent?: string;
+  to_agent?: string;
+  reason?: string;
+  summary?: string;
+  created_at?: string;
+  [key: string]: any;
+}
+
+export interface AgentCapability {
+  agent_id: string;
+  display_name?: string;
+  skills: string[];
+  cost_tier: string;
+  online: boolean;
+  avg_latency_ms: number;
+  last_heartbeat_at?: string;
+}
+
+export interface ComputerUseState {
+  active: boolean;
+  mode: "virtual_desktop" | "rdp_loopback" | "foreground_guarded" | string;
+  targetDesktop: number;
+  latestFrameB64: string | null;
+  fps: number;
+  perimeterActive: boolean;
+  lastUpdatedAt?: string | null;
+}
+
+export interface ClipboardItem {
+  id?: string;
+  kind: "stack_trace" | "url" | "davinci_error" | "code" | "text" | string;
+  scrubbed_text: string;
+  preview?: string;
+  captured_at?: string;
+  redacted?: boolean;
+}
+
+export interface ThreadUndoRecord {
+  thread_id: string;
+  reverted_files?: string[];
+  reverted_at: string;
+  success: boolean;
+  summary?: string;
+}
+
 export type OrbVisualMood =
   | "IDLE"
   | "LISTENING"
@@ -345,6 +481,9 @@ interface JarvisHudState {
   // Navigation & Layout
   activeRoute: ActiveRoute;
   setActiveRoute: (route: ActiveRoute) => void;
+  activeWorkspace: WorkspaceId;
+  workspaceSubTabs: WorkspaceSubTabsMap;
+  setActiveWorkspace: (ws: WorkspaceId, subTab?: string) => void;
   connectionStatus: ConnectionStatus;
   commandState: CommandState;
   setCommandState: (st: CommandState) => void;
@@ -431,6 +570,13 @@ interface JarvisHudState {
   lastJobNarration: { job_id: string; status: string; narration: string; ts: number } | null;
   homelabStatus: HomeLabStatusData | null;
   homelabCircuitToast: string | null;
+  homelabTokensPerSec: number;
+  a2aMessages: A2AMessage[];
+  a2aEscalations: A2AEscalation[];
+  capabilities: AgentCapability[];
+  computerUseState: ComputerUseState;
+  clipboardItem: ClipboardItem | null;
+  threadUndoHistory: ThreadUndoRecord[];
   setOrbMood: (mood: OrbVisualMood) => void;
   dispatchNeonGoal: (goal: string, context?: string) => Promise<any>;
   fetchLiveJobs: () => Promise<void>;
@@ -439,6 +585,17 @@ interface JarvisHudState {
   fetchHomelabStatus: (probe?: boolean) => Promise<void>;
   setHomelabRoutingPolicy: (policy: HomelabRoutingPolicy) => Promise<void>;
   dismissHomelabToast: () => void;
+  takeOverComputerUse: () => Promise<any>;
+  dispatchClipboardToHomelab: (text?: string, instruction?: string) => Promise<any>;
+  revertThread: (threadId: string) => Promise<any>;
+  fetchA2AMessages: (threadId?: string) => Promise<void>;
+  fetchCapabilities: () => Promise<void>;
+  dispatchA2AMessage: (
+    toAgent: string,
+    summary: string,
+    performative?: A2APerformative,
+    threadId?: string
+  ) => Promise<any>;
 
   // Sidebar Actions
   setSidebarOpen: (open: boolean) => void;
@@ -760,6 +917,13 @@ export function syncTaskbarBadge(count: number) {
 
 export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
   activeRoute: "overview",
+  activeWorkspace: "mission",
+  workspaceSubTabs: {
+    mission: "orb",
+    work: "repos",
+    fleet: "a2a",
+    system: "memory",
+  },
   connectionStatus: "CONNECTING",
   commandState: "idle",
   inspectorOpen: false,
@@ -833,6 +997,21 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
   lastJobNarration: null,
   homelabStatus: null,
   homelabCircuitToast: null,
+  homelabTokensPerSec: 0,
+  a2aMessages: [],
+  a2aEscalations: [],
+  capabilities: [],
+  computerUseState: {
+    active: false,
+    mode: "foreground_guarded",
+    targetDesktop: 2,
+    latestFrameB64: null,
+    fps: 2,
+    perimeterActive: false,
+    lastUpdatedAt: null,
+  },
+  clipboardItem: null,
+  threadUndoHistory: [],
   tokenBudget: {
     hourly_tokens_used: 0,
     hourly_token_limit: 50000,
@@ -845,7 +1024,23 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
     degraded_mode: false,
   },
 
-  setActiveRoute: (route) => set({ activeRoute: route }),
+  setActiveWorkspace: (ws, subTab) =>
+    set((state) => ({
+      activeWorkspace: ws,
+      workspaceSubTabs: subTab
+        ? { ...state.workspaceSubTabs, [ws]: subTab }
+        : state.workspaceSubTabs,
+    })),
+  setActiveRoute: (route) => {
+    const resolved = resolveWorkspaceRoute(route);
+    set((state) => ({
+      activeRoute: route,
+      activeWorkspace: resolved.workspace,
+      workspaceSubTabs: resolved.subTab
+        ? { ...state.workspaceSubTabs, [resolved.workspace]: resolved.subTab }
+        : state.workspaceSubTabs,
+    }));
+  },
   setCommandState: (st) => set({ commandState: st }),
   toggleInspector: () => set((state) => ({ inspectorOpen: !state.inspectorOpen })),
   setInspectorOpen: (open) => set({ inspectorOpen: open }),
@@ -963,6 +1158,127 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
 
   dismissHomelabToast: () => set({ homelabCircuitToast: null }),
 
+  takeOverComputerUse: async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/computer_use/takeover`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      set((state) => ({
+        computerUseState: {
+          ...state.computerUseState,
+          active: false,
+          perimeterActive: false,
+          lastUpdatedAt: new Date().toISOString(),
+        },
+      }));
+      return data;
+    } catch (err) {
+      return { success: false, error: String(err) };
+    }
+  },
+
+  dispatchClipboardToHomelab: async (text?: string, instruction?: string) => {
+    try {
+      const bodyPayload: Record<string, unknown> = {
+        target_capability: "local_inference",
+        instruction: instruction || "",
+      };
+      if (typeof text === "string" && text.length > 0) {
+        bodyPayload.text = text;
+      }
+      const res = await fetch(`${API_BASE}/api/v1/clipboard/dispatch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(bodyPayload),
+      });
+      return await res.json();
+    } catch (err) {
+      return { success: false, error: String(err) };
+    }
+  },
+
+  revertThread: async (threadId: string) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/threads/${encodeURIComponent(threadId)}/revert`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (res.ok && data.success !== false) {
+        const record: ThreadUndoRecord = {
+          thread_id: threadId,
+          reverted_files: data.reverted_files || [],
+          reverted_at: new Date().toISOString(),
+          success: true,
+          summary: data.summary,
+        };
+        set((state) => ({
+          threadUndoHistory: [record, ...state.threadUndoHistory].slice(0, 50),
+        }));
+      }
+      return data;
+    } catch (err) {
+      return { success: false, error: String(err) };
+    }
+  },
+
+  fetchA2AMessages: async (threadId?: string) => {
+    try {
+      const url = threadId
+        ? `${API_BASE}/api/v1/a2a/threads/${encodeURIComponent(threadId)}`
+        : `${API_BASE}/api/v1/a2a/messages`;
+      const res = await fetch(url);
+      if (res.ok) {
+        const data = await res.json();
+        const messages = Array.isArray(data) ? data : data.messages || [];
+        set({ a2aMessages: messages });
+      }
+    } catch (err) {
+      console.warn("Failed to fetch A2A messages:", err);
+    }
+  },
+
+  fetchCapabilities: async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/agents/capabilities`);
+      if (res.ok) {
+        const data = await res.json();
+        const capabilities = Array.isArray(data) ? data : data.capabilities || [];
+        set({ capabilities });
+      }
+    } catch (err) {
+      console.warn("Failed to fetch agent capabilities:", err);
+    }
+  },
+
+  dispatchA2AMessage: async (
+    toAgent: string,
+    summary: string,
+    performative: A2APerformative = "DELEGATE",
+    threadId?: string
+  ) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/a2a/send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          thread_id: threadId || `thread_${Date.now()}`,
+          from_agent: "hud-operator",
+          to_agent: toAgent,
+          performative,
+          payload: { summary, artifact_uris: [] },
+        }),
+      });
+      return await res.json();
+    } catch (err) {
+      return { accepted: false, error: String(err) };
+    }
+  },
+
   switchSttEngine: async (engine) => {
     set({ sttEngine: engine });
     try {
@@ -1003,11 +1319,16 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
       timestamp: new Date().toLocaleTimeString(),
     };
     get().addMessage(userMsg);
-    set({
+    const commandRoute = resolveWorkspaceRoute("command");
+    set((state) => ({
       voiceState: "thinking",
       commandState: "classifying",
       activeRoute: "command", // Automatically navigate to Command view so execution is visible!
-    });
+      activeWorkspace: commandRoute.workspace,
+      workspaceSubTabs: commandRoute.subTab
+        ? { ...state.workspaceSubTabs, [commandRoute.workspace]: commandRoute.subTab }
+        : state.workspaceSubTabs,
+    }));
 
     try {
       set({ commandState: "planning" });
@@ -1307,11 +1628,17 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
       console.error("Failed to post abort to daemon:", e);
     }
     syncTaskbarBadge(0);
-    set({
+    set((state) => ({
       commandState: "failed",
       voiceState: "idle",
       pendingGates: [],
-    });
+      computerUseState: {
+        ...state.computerUseState,
+        active: false,
+        perimeterActive: false,
+        lastUpdatedAt: new Date().toISOString(),
+      },
+    }));
     get().addMessage({
       id: String(Date.now()),
       sender: "JARVIS",
@@ -1332,6 +1659,8 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
       get().fetchSmartHomeZones(),
       get().fetchAutonomyState(),
       get().fetchHomelabStatus(),
+      get().fetchA2AMessages(),
+      get().fetchCapabilities(),
     ]);
   },
 
@@ -1596,7 +1925,65 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
                 },
               });
             } else if (event_type === "homelab.status.update") {
-              set({ homelabStatus: payload as HomeLabStatusData });
+              const hl = payload as HomeLabStatusData & { tokens_per_sec?: number };
+              set((state) => ({
+                homelabStatus: hl,
+                homelabTokensPerSec: typeof hl.tokens_per_sec === "number" ? hl.tokens_per_sec : state.homelabTokensPerSec,
+              }));
+            } else if (event_type === "a2a.message") {
+              const msg = payload as A2AMessage;
+              set((state) => ({
+                a2aMessages: [
+                  ...state.a2aMessages.filter((m) => m.msg_id !== msg.msg_id),
+                  msg,
+                ].slice(-200),
+              }));
+            } else if (event_type === "a2a.escalation") {
+              const esc = payload as A2AEscalation;
+              set((state) => ({
+                a2aEscalations: [
+                  esc,
+                  ...state.a2aEscalations.filter((e) => !esc.msg_id || e.msg_id !== esc.msg_id),
+                ].slice(0, 50),
+              }));
+            } else if (event_type === "computer_use.status") {
+              set((state) => ({
+                computerUseState: {
+                  ...state.computerUseState,
+                  active: Boolean(payload.active),
+                  mode: payload.mode ?? state.computerUseState.mode,
+                  targetDesktop:
+                    typeof payload.desktop_index === "number"
+                      ? payload.desktop_index
+                      : typeof payload.target_desktop === "number"
+                        ? payload.target_desktop
+                        : state.computerUseState.targetDesktop,
+                  perimeterActive: Boolean(payload.perimeter_active ?? payload.perimeterActive ?? payload.active),
+                  lastUpdatedAt: new Date().toISOString(),
+                },
+              }));
+            } else if (event_type === "computer_use.frame") {
+              set((state) => ({
+                computerUseState: {
+                  ...state.computerUseState,
+                  latestFrameB64: payload.image_b64 ?? payload.frame_b64 ?? state.computerUseState.latestFrameB64,
+                  fps: typeof payload.fps === "number" ? payload.fps : state.computerUseState.fps,
+                  lastUpdatedAt: new Date().toISOString(),
+                },
+              }));
+            } else if (event_type === "clipboard.captured") {
+              set({ clipboardItem: payload as ClipboardItem });
+            } else if (event_type === "thread.reverted") {
+              const rec: ThreadUndoRecord = {
+                thread_id: String(payload.thread_id || ""),
+                reverted_files: payload.reverted_files || [],
+                reverted_at: payload.reverted_at || new Date().toISOString(),
+                success: payload.success !== false,
+                summary: payload.summary,
+              };
+              set((state) => ({
+                threadUndoHistory: [rec, ...state.threadUndoHistory].slice(0, 50),
+              }));
             } else if (event_type === "homelab.circuit.degraded") {
               set({ homelabCircuitToast: String(payload.message || "Home Lab circuit breaker tripped; using Cloud.") });
             } else if (event_type === "neon.PLAN_CREATED") {
@@ -1693,12 +2080,18 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
               });
             } else if (event_type === "agent.aborted") {
               syncTaskbarBadge(0);
-              set({
+              set((state) => ({
                 commandState: "failed",
                 voiceState: "idle",
                 pendingGates: [],
                 approvalModalGate: null,
-              });
+                computerUseState: {
+                  ...state.computerUseState,
+                  active: false,
+                  perimeterActive: false,
+                  lastUpdatedAt: new Date().toISOString(),
+                },
+              }));
             } else if (event_type === "agent.token.delta") {
               get().addMessage({
                 id: String(Date.now()),

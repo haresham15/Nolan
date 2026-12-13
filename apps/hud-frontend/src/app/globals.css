@@ -4,13 +4,16 @@
 
 @layer base {
   :root {
-    /* Tactical Spatial Brutalism Tokens */
+    /* Tactical Spatial Brutalism & Forged-Carbon Liquid Glass Tokens */
     --bg-void: #06080C;
     --surface-chassis: #0D1117;
     --surface-hardware: #121721;
-    --ink-border: #000000;
+    --surface-glass: oklch(0.16 0.018 235 / 0.72);
+    --surface-glass-rim: oklch(0.95 0.008 235 / 0.14);
+    --ink-border: #06080C;
     --rim-chrome: rgba(255, 255, 255, 0.14);
     --accent-arc: #00E5FF;
+    --accent-silver: #E2E8F0;
     --accent-cobalt: #2563EB;
     --accent-ember: #FF4D1C;
     --accent-volt: #D9FF00;
@@ -41,7 +44,16 @@
   background-size: 24px 24px;
 }
 
-/* LAYER 1: Refined Pro Surface & Card System */
+/* LAYER 1: Refined Pro Surface, Liquid Glass & Card System */
+.nolan-glass-panel {
+  background: var(--surface-glass);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--surface-glass-rim);
+  box-shadow: 0 12px 32px rgba(6, 8, 12, 0.45);
+  transition: border-color 180ms ease, background-color 180ms ease;
+}
+
 .nolan-brutal-card {
   background: var(--surface-chassis);
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -101,7 +113,7 @@
   box-shadow:
     5px 5px 12px rgba(0, 0, 0, 0.72),
     -3px -3px 8px rgba(255, 255, 255, 0.045);
-  transition: all 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .nolan-neu-switch:hover {
@@ -191,8 +203,21 @@ dialog::backdrop {
 ::-webkit-scrollbar-thumb {
   background: #1E293B;
   border-radius: 3px;
-  border: 1px solid #000000;
+  border: 1px solid #06080C;
 }
 ::-webkit-scrollbar-thumb:hover {
   background: #334155;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nolan-beam-active::before {
+    animation: none;
+  }
+
+  .nolan-glass-panel,
+  .nolan-brutal-card,
+  .nolan-brutal-cta,
+  .nolan-neu-switch {
+    transition: none;
+  }
 }
