@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
-import { useJarvisHudStore, DagHistoryItem } from "@/store/hudStore";
+import React, { useEffect, useState } from "react";
+import { useNolanHudStore, DagHistoryItem } from "@/store/hudStore";
+import { LiveJobTray } from "@/components/LiveJobTray";
 import {
   History,
   Search,
@@ -19,7 +20,11 @@ import {
 } from "lucide-react";
 
 export function RunsView() {
-  const { taskHistory, selectDagFromHistory, currentDag, sendCommand } = useJarvisHudStore();
+  const { taskHistory, selectDagFromHistory, currentDag, sendCommand, fetchLiveJobs } = useNolanHudStore();
+
+  useEffect(() => {
+    void fetchLiveJobs();
+  }, [fetchLiveJobs]);
   const [filterStatus, setFilterStatus] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedRun, setSelectedRun] = useState<DagHistoryItem | null>(taskHistory[0] || null);
@@ -52,10 +57,7 @@ export function RunsView() {
       {/* Header & Filter Toolbar */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-jarvis-border/70">
         <div>
-          <h2 className="text-xl font-bold text-neutral-100 tracking-tight">Execution History & Runs</h2>
-          <p className="text-sm text-neutral-400 mt-0.5">
-            Durable audit trail of decomposed DAG pipelines and subagent token receipts
-          </p>
+          <h2 className="text-xl font-bold text-neutral-100 tracking-tight">Runs</h2>
         </div>
 
         {/* Search & Status Pill Filters */}
@@ -72,17 +74,21 @@ export function RunsView() {
           </div>
 
           <div className="flex items-center bg-jarvis-panel rounded-lg p-0.5 border border-jarvis-border text-xs font-mono">
-            {["ALL", "COMPLETED", "PAUSED_AT_GATE"].map((st) => (
+            {[
+              { id: "ALL", label: "All" },
+              { id: "COMPLETED", label: "Completed" },
+              { id: "PAUSED_AT_GATE", label: "Gated" },
+            ].map((st) => (
               <button
-                key={st}
-                onClick={() => setFilterStatus(st)}
+                key={st.id}
+                onClick={() => setFilterStatus(st.id)}
                 className={`px-2.5 py-1 rounded-md transition-colors ${
-                  filterStatus === st
+                  filterStatus === st.id
                     ? "bg-jarvis-card text-neutral-100 font-semibold shadow-sm"
                     : "text-neutral-400 hover:text-neutral-200"
                 }`}
               >
-                {st === "PAUSED_AT_GATE" ? "Gate" : st}
+                {st.label}
               </button>
             ))}
           </div>
@@ -231,6 +237,19 @@ export function RunsView() {
           )}
         </div>
       </div>
+
+      {/* Voice Job Feed (Async Gemini Live + Home Lab Background Tasks) */}
+      <section aria-label="Voice Job Feed" className="space-y-2">
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-mono uppercase tracking-wider text-neutral-400">
+            Voice Job Feed
+          </h3>
+          <span className="text-[11px] font-mono text-neutral-500">
+            Gemini Live &amp; Home Lab Async Dispatches
+          </span>
+        </div>
+        <LiveJobTray />
+      </section>
     </div>
   );
 }

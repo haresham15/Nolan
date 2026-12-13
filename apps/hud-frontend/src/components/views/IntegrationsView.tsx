@@ -39,26 +39,17 @@ export function IntegrationsView() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-jarvis-border/70">
         <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="text-xs font-mono text-jarvis-cyan px-2 py-0.5 rounded bg-jarvis-cyan/10 border border-jarvis-cyan/30 font-semibold">
-              Model Context Protocol (JSON-RPC 2.0)
-            </span>
-            <span className="text-xs font-mono text-neutral-400">STDIO & Local HTTP/SSE</span>
-          </div>
           <h2 className="text-xl font-bold text-neutral-100 tracking-tight">
-            MCP Bridge & Tool Registry
+            Integrations
           </h2>
-          <p className="text-sm text-neutral-400 mt-0.5">
-            Standardized Model Context Protocol connectors bridging hardware, IDEs, and frontier models
-          </p>
         </div>
 
         <button
           onClick={() => fetchMcpServers()}
-          className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-jarvis-panel hover:bg-jarvis-card border border-jarvis-border text-xs font-mono text-neutral-200 transition-colors"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-jarvis-panel hover:bg-jarvis-card border border-jarvis-border text-xs text-neutral-200 transition-colors"
         >
           <RotateCw className="w-3.5 h-3.5 text-jarvis-cyan" />
-          <span>Ping All MCPs</span>
+          <span>Refresh</span>
         </button>
       </div>
 
@@ -118,8 +109,8 @@ export function IntegrationsView() {
               </div>
 
               <div>
-                <h4 className="text-xs font-mono uppercase tracking-wider text-neutral-400 font-semibold mb-3">
-                  Registered JSON-RPC Tools
+                <h4 className="text-xs font-medium text-neutral-400 mb-3">
+                  Tools
                 </h4>
 
                 <div className="space-y-2">

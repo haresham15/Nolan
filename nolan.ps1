@@ -37,31 +37,8 @@ Write-Host "==========================================================" -Foregro
 
 switch ($Action) {
     "launch" {
-        # Check if daemon is running on 8420
-        $DaemonLive = Test-NetConnection -ComputerName 127.0.0.1 -Port 8420 -InformationLevel Quiet -WarningAction SilentlyContinue
-        if (-not $DaemonLive) {
-            Write-Host "[1/3] Starting Autonomous Orchestrator Daemon (:8420)..." -ForegroundColor Yellow
-            $Proc = Start-Process python -ArgumentList "-m uvicorn main:app --app-dir services/orchestrator-daemon --host 127.0.0.1 --port 8420 --reload" -WorkingDirectory $WorkspaceRoot -PassThru -WindowStyle Minimized
-            $Proc.Id | Out-File -FilePath $PidFile -Encoding ascii -Force
-            Start-Sleep -Seconds 2
-        }
-
-        # Check if HUD is running on 3000
-        $HudLive = Test-NetConnection -ComputerName 127.0.0.1 -Port 3000 -InformationLevel Quiet -WarningAction SilentlyContinue
-        if (-not $HudLive) {
-            Write-Host "[2/3] Starting HUD Server (:3000)..." -ForegroundColor Yellow
-            Start-Process npm -ArgumentList "run dev --prefix apps/hud-frontend" -WorkingDirectory $WorkspaceRoot -WindowStyle Minimized
-            Start-Sleep -Seconds 3
-        }
-
-        Write-Host "[3/3] Opening N.O.L.A.N. Command Deck Native Window..." -ForegroundColor Yellow
-        $EdgePath = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-        if (Test-Path $EdgePath) {
-            Start-Process $EdgePath -ArgumentList "--app=http://localhost:3000", "--window-size=1440,900"
-        } else {
-            Start-Process "http://localhost:3000"
-        }
-
+        Write-Host "Launching N.O.L.A.N. under the frontend veil (Zero Console Flicker)..." -ForegroundColor Cyan
+        & "$WorkspaceRoot\scripts\launch_silent.ps1"
         Write-Host "`n✓ Nolan is live on your desktop, Nunu." -ForegroundColor Green
     }
 
@@ -181,16 +158,29 @@ switch ($Action) {
 
     "stop" {
         Write-Host "Terminating background N.O.L.A.N. services..." -ForegroundColor Yellow
+        $DaemonPidFile = Join-Path $WorkspaceRoot ".jarvis_daemon.pid"
+        $HudPidFile = Join-Path $WorkspaceRoot ".hud_frontend.pid"
         if (Test-Path $PidFile) {
             $SavedPid = Get-Content $PidFile -ErrorAction SilentlyContinue
-            if ($SavedPid) {
-                Stop-Process -Id $SavedPid -Force -ErrorAction SilentlyContinue
-            }
+            if ($SavedPid) { Stop-Process -Id $SavedPid -Force -ErrorAction SilentlyContinue }
             Remove-Item $PidFile -Force -ErrorAction SilentlyContinue
+        }
+        if (Test-Path $DaemonPidFile) {
+            $SavedDaemon = Get-Content $DaemonPidFile -ErrorAction SilentlyContinue
+            if ($SavedDaemon) { Stop-Process -Id $SavedDaemon -Force -ErrorAction SilentlyContinue }
+            Remove-Item $DaemonPidFile -Force -ErrorAction SilentlyContinue
+        }
+        if (Test-Path $HudPidFile) {
+            $SavedHud = Get-Content $HudPidFile -ErrorAction SilentlyContinue
+            if ($SavedHud) { Stop-Process -Id $SavedHud -Force -ErrorAction SilentlyContinue }
+            Remove-Item $HudPidFile -Force -ErrorAction SilentlyContinue
         }
         Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" -ErrorAction SilentlyContinue |
             Where-Object { $_.CommandLine -like "*uvicorn*8420*" -or $_.CommandLine -like "*orchestrator-daemon*" } |
             ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-        Write-Host "✓ Nolan services halted." -ForegroundColor Green
+        Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -like "*next*dev*" -or $_.CommandLine -like "*hud-frontend*" } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        Write-Host "✓ All Nolan services halted." -ForegroundColor Green
     }
 }

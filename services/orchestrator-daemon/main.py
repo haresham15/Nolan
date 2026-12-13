@@ -55,18 +55,22 @@ from autonomy.presence import presence_monitor
 from autonomy.watchers import WatcherSupervisor
 from comms.notification_router import NotificationRouter
 from comms.twilio_gemini_bridge import TwilioGeminiCallBridge
+from comms.gemini_live_session import gemini_live_session
 from database.db import db
 from engine.dag_executor import DagExecutor
 from hydrogen_router import HydrogenRouter
 from hydrogen_router.ast_slicer import ast_slicer
 from integrations import git_engine, glazewm, screen_capture
 from mcp.client_pool import mcp_pool
+from neon import dia_bridge, mcp_hub, native_tools, neon_orchestrator, skill_loader
 from protocols.protocol_engine import protocol_engine
 from security import keyring_bridge, permission_engine, scrubber
 from telemetry.hardware import hardware_monitor
 from telemetry.window_tracker import window_tracker
 from voice_pipeline import stt_engine, wispr_flow_engine
 from workspace import workspace_service
+from contracts.connector_contracts import TargetConnector
+from adapters import watchdog, local_mcp_hub, homelab_watchdog, RoutingPolicy
 
 
 # --- Real-time WebSocket Connection Manager ---
@@ -132,6 +136,11 @@ async def _run_command_internal(
     budget = await db.run(db.get_token_budget_summary)
     degraded = bool(budget.get("degraded_mode", False))
     router.set_budget_degraded(degraded)
+    hl_snap = homelab_watchdog.get_snapshot()
+    router.set_homelab_state(
+        available=bool(hl_snap.online and not hl_snap.circuit_open),
+        policy=hl_snap.routing_policy.value,
+    )
 
     dag = router.decompose_into_dag(scrubbed_prompt, sid, budget_degraded=degraded)
     await manager.broadcast("hydrogen.dag.initialized", dag.model_dump(mode="json"))
@@ -172,7 +181,7 @@ async def _resolve_gate_and_resume(
         resolved_by=resolved_by,
         passkey=passkey,
     )
-    outcome = permission_engine.resolve_gate(req)
+    outcome = permission_engine.resolve_gate(req, is_away=(presence_monitor.state == PresenceState.AWAY))
     if not outcome.get("success"):
         return outcome
 
@@ -194,7 +203,13 @@ async def _resolve_gate_and_resume(
         outcome["dag"] = resumed["dag"].model_dump(mode="json")
         outcome["voice_response"] = resumed["voice_response"]
     else:
-        outcome["resumed"] = False
+        neon_res = await neon_orchestrator.resume_approval(gate_id, resolution)
+        if neon_res is not None:
+            outcome["resumed"] = True
+            outcome["neon"] = neon_res
+            outcome["voice_response"] = neon_res.get("voice_summary")
+        else:
+            outcome["resumed"] = False
     return outcome
 
 
@@ -228,6 +243,8 @@ async def _window_delta_broadcaster():
 def _wire_subsystems():
     event_bus.set_ws_mirror(manager.broadcast)
     dag_executor.set_callbacks(broadcast=manager.broadcast, on_gate_pending=_on_gate_pending_escalate)
+    neon_orchestrator.bind_broadcast(manager.broadcast)
+    native_tools.bind_broadcast(manager.broadcast)
     call_bridge.bind_handlers(
         broadcast=manager.broadcast,
         run_command=lambda p: _run_command_internal(p, input_mode="VOICE", source="VOICE_CALL"),
@@ -249,6 +266,12 @@ def _wire_subsystems():
         notify_fn=notification_router.dispatch,
         call_user_fn=lambda reason, meta: call_bridge.place_outbound_call(reason, metadata=meta),
     )
+    gemini_live_session.bind_handlers(
+        broadcast=manager.broadcast,
+        dispatch_neon=lambda goal, ctx: neon_orchestrator.dispatch(goal=goal, page_context=ctx),
+        resolve_gate=lambda gid, res, pk: _resolve_gate_and_resume(gid, res, passkey=pk, resolved_by="VOICE_LIVE"),
+    )
+    homelab_watchdog.bind_broadcast(manager.broadcast)
 
 
 async def _telegram_handle_command(text: str) -> str:
@@ -274,16 +297,24 @@ _wire_subsystems()
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     global _window_push_task
+    # Inject Antigravity IDE activity hooks into ~/.gemini/config/hooks.json
+    try:
+        from adapters import inject_antigravity_hooks
+        inject_antigravity_hooks()
+    except Exception:
+        pass
     await presence_monitor.start()
     await hook_engine.start()
     await watcher_supervisor.start_all()
     await notification_router.telegram.start_polling()
+    await homelab_watchdog.start()
     _window_push_task = asyncio.create_task(_window_delta_broadcaster())
     try:
         yield
     finally:
         if _window_push_task and not _window_push_task.done():
             _window_push_task.cancel()
+        await homelab_watchdog.stop()
         await notification_router.stop()
         await watcher_supervisor.stop_all()
         await hook_engine.stop()
@@ -300,6 +331,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origin_regex=r"^(chrome-extension://[a-z]{32}|http://(localhost|127\.0\.0\.1)(:\d+)?)$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -756,6 +788,167 @@ async def twilio_media_stream_ws(websocket: WebSocket, call_id: str, token: Opti
     await call_bridge.handle_twilio_media_stream(websocket, call_id)
 
 
+# --- PRD 1 & PRD 2: Neon Orchestrator, Hydrogen Fleet, Dia Bridge & Ephemeral Live Tokens ---
+
+@app.post("/api/v1/neon/dispatch")
+async def neon_dispatch_orchestration(payload: Dict[str, Any]):
+    """Deep-Path Neon Orchestrator entry point invoked by Gemini Live `dispatch_orchestration` or HUD."""
+    goal = str(payload.get("goal", "")).strip()
+    if not goal:
+        raise HTTPException(status_code=400, detail="Field 'goal' is required.")
+    page_context = payload.get("context")
+    return await neon_orchestrator.dispatch(goal=goal, page_context=str(page_context) if page_context else None)
+
+
+@app.get("/api/v1/neon/skills")
+async def list_neon_skills(refresh: bool = False):
+    if refresh:
+        skill_loader.refresh()
+    return {"success": True, "skills": skill_loader.list_metadata()}
+
+
+@app.get("/api/v1/neon/tools")
+async def list_neon_tools(profile: Optional[str] = None):
+    return {
+        "success": True,
+        "native_tools": native_tools.list_tools(),
+        "mcp_tools": mcp_hub.list_namespaced_tools(worker_profile=profile),
+        "dia_bridge": dia_bridge.status(),
+    }
+
+
+@app.post("/api/v1/voice/ephemeral_token")
+async def mint_gemini_live_ephemeral_token():
+    """
+    Mints a single-use short-lived Gemini 3.8 Live ephemeral token from the local Windows DPAPI
+    GEMINI_API_KEY so browsers and the Dia extension never hold raw API keys in memory.
+    Localhost/Tailscale-only (blocked over public tunnel by IngressGuardMiddleware).
+    """
+    api_key = keyring_bridge.get_secret("GEMINI_API_KEY")
+    if not api_key:
+        return {
+            "success": False,
+            "fallback_mode": "BYOK_REQUIRED",
+            "model": "gemini-3.8-live",
+            "detail": "GEMINI_API_KEY not set in Windows DPAPI vault. Use BYOK or run `.\\nolan.ps1 set-key GEMINI_API_KEY <key>`.",
+        }
+    try:
+        from google import genai as _genai
+        client = _genai.Client(api_key=api_key, http_options={"api_version": "v1alpha"})
+        tok = await asyncio.to_thread(
+            client.auth_tokens.create,
+            config={
+                "uses": 1,
+                "live_connect_constraints": {
+                    "model": "gemini-3.8-live",
+                    "config": {"response_modalities": ["AUDIO"]},
+                },
+            },
+        )
+        token_name = getattr(tok, "name", None) or (tok.get("name") if isinstance(tok, dict) else None)
+        if not token_name:
+            raise RuntimeError("Empty ephemeral token returned by Gemini API.")
+        return {
+            "success": True,
+            "token": token_name,
+            "is_ephemeral": True,
+            "model": "gemini-3.8-live",
+            "expires_in_sec": 300,
+        }
+    except Exception as exc:
+        return {
+            "success": False,
+            "fallback_mode": "BYOK_REQUIRED",
+            "model": "gemini-3.8-live",
+            "detail": f"Ephemeral token creation unavailable: {exc}",
+        }
+
+
+@app.websocket("/ws/live/audio")
+async def live_audio_websocket(websocket: WebSocket):
+    """Bidirectional PCM/control WebSocket between @nolan/orb-core and daemon Gemini Live bridge."""
+    if _is_forwarded_headers(websocket.headers) and not _has_valid_bearer(websocket.headers):
+        await websocket.close(code=1008, reason="Forbidden over public tunnel ingress")
+        return
+    await gemini_live_session.handle_audio_websocket(websocket)
+
+
+@app.post("/api/v1/live/dispatch")
+async def live_dispatch_job(payload: Dict[str, Any]):
+    """Non-blocking tool-call receiver invoked by Gemini Live (`dispatch_nolan_job`)."""
+    intent = str(payload.get("intent") or payload.get("goal") or "").strip()
+    if not intent:
+        raise HTTPException(status_code=400, detail="Field 'intent' (or 'goal') is required.")
+    job = await gemini_live_session.dispatch_job(
+        goal=intent,
+        domain=str(payload.get("domain") or "general"),
+        priority=str(payload.get("priority") or "normal"),
+        context=str(payload["context"]) if payload.get("context") else None,
+    )
+    return {"success": True, "job": job.model_dump(mode="json")}
+
+
+@app.get("/api/v1/live/jobs")
+async def list_live_jobs(limit: int = 25):
+    return {"success": True, "jobs": gemini_live_session.list_jobs(limit=limit)}
+
+
+@app.get("/api/v1/live/jobs/{job_id}")
+async def get_live_job(job_id: str):
+    job = gemini_live_session.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail=f"Job '{job_id}' not found.")
+    return {"success": True, "job": job.model_dump(mode="json")}
+
+
+@app.post("/api/v1/jobs/{job_id}/narrate")
+async def narrate_live_job(job_id: str, payload: Optional[Dict[str, Any]] = None):
+    custom = str((payload or {}).get("summary") or "").strip() or None
+    narration = await gemini_live_session.narrate_job(job_id, custom_summary=custom)
+    if not narration:
+        raise HTTPException(status_code=404, detail=f"Job '{job_id}' not found.")
+    return {"success": True, **narration}
+
+
+@app.get("/api/v1/homelab/status")
+async def get_homelab_status(probe: bool = False):
+    snap = await homelab_watchdog.probe_once() if probe else homelab_watchdog.get_snapshot()
+    return {"success": True, "homelab": snap.model_dump(mode="json")}
+
+
+@app.post("/api/v1/homelab/routing")
+async def set_homelab_routing(payload: Dict[str, Any]):
+    raw_policy = str(payload.get("policy") or "").strip().upper()
+    try:
+        policy = RoutingPolicy(raw_policy)
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid routing policy. Expected LOCAL_FIRST, HYBRID_BALANCED, or CLOUD_ONLY.",
+        )
+    snap = homelab_watchdog.set_routing_policy(policy)
+    router.set_homelab_state(
+        available=bool(snap.online and not snap.circuit_open),
+        policy=policy.value,
+    )
+    await manager.broadcast("homelab.status.update", snap.model_dump(mode="json"))
+    return {"success": True, "homelab": snap.model_dump(mode="json")}
+
+
+@app.websocket("/ws/dia")
+async def dia_extension_bridge_ws(websocket: WebSocket):
+    """Bi-directional WebSocket bridge connecting Dia MV3 background service worker to Neon."""
+    if _is_forwarded_headers(websocket.headers) and not _has_valid_bearer(websocket.headers):
+        await websocket.close(code=1008, reason="Forbidden over public tunnel ingress")
+        return
+    origin = (websocket.headers.get("origin") or "").strip()
+    # Prevent CSWSH from arbitrary websites: require chrome-extension:// origin or valid Bearer token
+    if origin and not origin.startswith("chrome-extension://") and not _has_valid_bearer(websocket.headers):
+        await websocket.close(code=1008, reason="Unauthorized Origin for Dia extension bridge")
+        return
+    await dia_bridge.handle_websocket(websocket)
+
+
 # --- Existing IoT, MCP, Credentials, Telemetry, Git, Context, Memory, Voice & Workspace Endpoints ---
 
 @app.get("/api/v1/telemetry/iot")
@@ -805,9 +998,38 @@ async def set_credential(key_name: str, payload: Dict[str, str]):
     return {"success": True, "key_name": key_name, "status": "ENCRYPTED_IN_DPAPI_VAULT"}
 
 
+@app.get("/api/v1/permissions/pin")
+async def get_away_voice_pin():
+    """Returns the current rotating 4-digit voice confirmation PIN for AWAY Tier-2 gates (localhost-only)."""
+    return {"success": True, **permission_engine.get_away_pin_status()}
+
+
+@app.post("/api/v1/permissions/pin/rotate")
+async def rotate_away_voice_pin(ttl_sec: int = 120):
+    return {"success": True, **permission_engine.rotate_away_pin(ttl_sec=ttl_sec)}
+
+
 @app.post("/api/v1/context/screen")
 async def capture_screen_context():
     return await asyncio.to_thread(screen_capture.capture_active_window)
+
+
+@app.get("/api/v1/context/screen/stream/status")
+async def get_screen_stream_status():
+    return {"success": True, **screen_capture.get_ambient_stream_status()}
+
+
+@app.post("/api/v1/context/screen/stream/toggle")
+async def toggle_screen_stream(payload: Dict[str, Any]):
+    enabled = bool(payload.get("enabled", False))
+    status = screen_capture.set_ambient_stream_enabled(enabled)
+    await manager.broadcast("context.screen.stream", status)
+    return {"success": True, **status}
+
+
+@app.post("/api/v1/context/screen/stream/frame")
+async def capture_screen_stream_frame():
+    return await asyncio.to_thread(screen_capture.capture_differential_frame)
 
 
 @app.post("/api/v1/glazewm/tile")
@@ -853,6 +1075,13 @@ async def slice_code_context(payload: Dict[str, Any]):
 @app.get("/api/v1/memories")
 async def list_memories(namespace: Optional[str] = None, query: Optional[str] = None):
     return await db.run(db.list_episodic_memories, namespace, query)
+
+
+@app.get("/api/v1/memories/search")
+async def search_memories_semantic(q: str, namespace: Optional[str] = None, top_k: int = 5):
+    if not q.strip():
+        raise HTTPException(status_code=400, detail="Query parameter 'q' is required.")
+    return await db.run(db.search_episodic_memories, q.strip(), namespace, top_k)
 
 
 @app.post("/api/v1/memories")
@@ -953,6 +1182,41 @@ async def transcribe_audio_payload(payload: Dict[str, Any]):
     return await stt_engine.transcribe(audio_bytes, context=context)
 
 
+@app.get("/api/v1/workspace/projects")
+async def list_workspace_projects():
+    """Lists real Antigravity projects in the environment with git branch, dirty status, and tech stack."""
+    projects = await asyncio.to_thread(workspace_service.list_antigravity_projects)
+    return {
+        "success": True,
+        "total": len(projects),
+        "projects": projects,
+        "active_root": str(workspace_service.root_dir),
+    }
+
+
+@app.post("/api/v1/workspace/projects/select")
+async def select_workspace_project(payload: Dict[str, Any]):
+    """Switches active workspace to inspect in the HUD (tree, diff, commits)."""
+    target_path = payload.get("path", "")
+    if not target_path:
+        raise HTTPException(status_code=400, detail="Missing required 'path' field.")
+    try:
+        return await asyncio.to_thread(workspace_service.set_active_workspace, target_path)
+    except FileNotFoundError as fnf:
+        raise HTTPException(status_code=404, detail=str(fnf))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/v1/workspace/projects/open")
+async def open_project_in_editor(payload: Dict[str, Any]):
+    """Opens target project directory in the OS / Antigravity editor."""
+    target_path = payload.get("path", "")
+    if not target_path:
+        raise HTTPException(status_code=400, detail="Missing required 'path' field.")
+    return await asyncio.to_thread(workspace_service.open_in_antigravity, target_path)
+
+
 @app.get("/api/v1/workspace/tree")
 async def get_workspace_tree(subpath: str = "", max_depth: int = 4):
     try:
@@ -998,3 +1262,126 @@ async def get_academic_courses():
 @app.get("/api/v1/workspace/zones")
 async def get_smart_home_zones():
     return {"success": True, "zones": await asyncio.to_thread(workspace_service.get_smart_home_zones)}
+
+
+# --- Standardized Connectors, Hooks & MCP Bus Endpoints ---
+
+@app.get("/api/v1/connectors/health")
+async def get_connectors_health():
+    """Returns non-blocking health matrix and status pills across all 4 connectors."""
+    return await watchdog.run_full_check()
+
+
+@app.post("/hooks/antigravity")
+async def receive_antigravity_hook(request: Request):
+    """
+    Receives real-time IDE activity hooks from Antigravity App (hooks.json):
+    SessionStart, PreToolUse, PostToolUse, PostInvocation, Stop
+    Broadcasts directly to the Windows HUD command deck.
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    hook_name = body.get("hook", "UnknownHook")
+    antigravity_bridge = watchdog.get_adapter(TargetConnector.ANTIGRAVITY_APP)
+    if antigravity_bridge and hasattr(antigravity_bridge, "handle_webhook_event"):
+        antigravity_bridge.handle_webhook_event(hook_name, body)
+    await manager.broadcast("ide.activity", {"source": "antigravity_app", "hook": hook_name, "payload": body})
+    return {"status": "ACK", "hook": hook_name}
+
+
+@app.get("/mcp/tools")
+async def list_mcp_tools():
+    """Returns tool schemas exposed on the shared localhost MCP bus."""
+    return {"tools": local_mcp_hub.get_tool_definitions()}
+
+
+@app.post("/mcp/tools/call")
+async def call_mcp_tool(payload: Dict[str, Any]):
+    """Executes a tool on the shared localhost MCP hub."""
+    name = payload.get("name", "")
+    args = payload.get("arguments", {})
+    res = await local_mcp_hub.execute_tool(name, args)
+    return {"result": res}
+
+
+@app.post("/api/v1/connectors/gemini_auth_window")
+async def launch_gemini_headful_auth_window():
+    """
+    Launches a visible, headful Edge/Chrome browser window for consumer Google sign-in / 2FA.
+    Bypasses the embedded WebView2 Google Sign-in landmine ("browser or app may not be secure").
+    """
+    bridge = watchdog.get_adapter(TargetConnector.GEMINI_CHAT)
+    if bridge and hasattr(bridge, "launch_headful_auth_session"):
+        return bridge.launch_headful_auth_session()
+    raise HTTPException(status_code=500, detail="GeminiWebBridge not available.")
+
+
+@app.get("/api/v1/voice/gemini_web/status")
+async def get_gemini_web_status():
+    """Returns active connection and authentication status for commercial Gemini Web."""
+    bridge = watchdog.get_adapter(TargetConnector.GEMINI_CHAT)
+    if bridge and hasattr(bridge, "get_session_status"):
+        return await bridge.get_session_status()
+    return {"online": False, "authenticated": False, "error": "GeminiWebBridge not loaded"}
+
+
+@app.post("/api/v1/voice/gemini_web/send")
+async def send_to_gemini_web(payload: Dict[str, Any]):
+    """
+    Routes a spoken voice prompt or question to consumer/commercial gemini.google.com via CDP.
+    $0 API cost, leverages the user's logged-in personal / Gemini Advanced account.
+    """
+    prompt = payload.get("prompt", "")
+    if not prompt.strip():
+        raise HTTPException(status_code=400, detail="Prompt cannot be empty")
+
+    bridge = watchdog.get_adapter(TargetConnector.GEMINI_CHAT)
+    if not bridge or not hasattr(bridge, "query_gemini_web"):
+        raise HTTPException(status_code=500, detail="GeminiWebBridge not available.")
+
+    res = await bridge.query_gemini_web(prompt)
+    return res
+
+
+@app.post("/api/v1/voice/gemini_web/auth")
+async def trigger_gemini_web_auth():
+    """Opens a headful visible browser window to log in or refresh cookies on the single pinned Gemini Web chat."""
+    bridge = watchdog.get_adapter(TargetConnector.GEMINI_CHAT)
+    if bridge and hasattr(bridge, "launch_headful_auth_session"):
+        return bridge.launch_headful_auth_session()
+    raise HTTPException(status_code=500, detail="GeminiWebBridge not available.")
+
+
+@app.post("/api/v1/voice/gemini_web/pin")
+async def pin_gemini_web_chat(payload: Dict[str, Any]):
+    """Pins (or clears if empty) the single Gemini Web chat URL used for testing."""
+    bridge = watchdog.get_adapter(TargetConnector.GEMINI_CHAT)
+    if not bridge or not hasattr(bridge, "set_pinned_chat_url"):
+        raise HTTPException(status_code=500, detail="GeminiWebBridge not available.")
+    raw_url = payload.get("url")
+    try:
+        pinned = bridge.set_pinned_chat_url(raw_url)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    return {"success": True, "single_chat_mode": bridge.single_chat_mode, "pinned_chat_url": pinned}
+
+
+@app.post("/api/v1/connectors/antigravity/inject_hooks")
+async def inject_hooks_endpoint():
+    """Manually forces an injection/update of J.A.R.V.I.S. hooks into ~/.gemini/config/hooks.json."""
+    from adapters import inject_antigravity_hooks
+    ok = inject_antigravity_hooks()
+    return {"success": ok, "message": "Hooks injected into ~/.gemini/config/hooks.json"}
+
+
+# --- Static Files Mount for Production Desktop HUD ---
+from fastapi.staticfiles import StaticFiles
+
+HUD_OUT_DIR = Path(__file__).resolve().parent.parent.parent / "apps" / "hud-frontend" / "out"
+if HUD_OUT_DIR.exists() and (HUD_OUT_DIR / "index.html").exists():
+    app.mount("/", StaticFiles(directory=str(HUD_OUT_DIR), html=True), name="hud-static")
+
+
+

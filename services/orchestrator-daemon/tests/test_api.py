@@ -148,3 +148,48 @@ def test_voice_providers_and_auto_edit_endpoints():
     res_transcribe = client.post("/api/v1/voice/transcribe", json={"audio_b64": ""})
     assert res_transcribe.status_code == 200
     assert res_transcribe.json()["success"] is True
+
+
+def test_connector_endpoints():
+    # 1. Health Watchdog Check
+    res_health = client.get("/api/v1/connectors/health")
+    assert res_health.status_code == 200
+    data = res_health.json()
+    assert "overall_status" in data
+    assert "summary_pills" in data
+    assert len(data["summary_pills"]) == 5
+
+    # 2. Antigravity IDE Hook Webhook
+    res_hook = client.post("/hooks/antigravity", json={
+        "hook": "PostToolUse",
+        "tool": "write_file",
+        "file": "example.ts"
+    })
+    assert res_hook.status_code == 200
+    assert res_hook.json()["status"] == "ACK"
+
+    # 3. Local MCP Bus Tools
+    res_tools = client.get("/mcp/tools")
+    assert res_tools.status_code == 200
+    tools = res_tools.json()["tools"]
+    assert any(t["name"] == "dispatch_to_agent" for t in tools)
+
+    # 4. Local MCP Bus Call
+    res_call = client.post("/mcp/tools/call", json={
+        "name": "read_shared_memory",
+        "arguments": {"query": "tokens", "limit": 2}
+    })
+    assert res_call.status_code == 200
+    assert "result" in res_call.json()
+
+    # 5. Inject Antigravity Hooks Endpoint
+    res_inject = client.post("/api/v1/connectors/antigravity/inject_hooks")
+    assert res_inject.status_code == 200
+    assert res_inject.json()["success"] is True
+
+    # 6. Gemini Headful Auth Session Endpoint
+    res_auth = client.post("/api/v1/connectors/gemini_auth_window")
+    assert res_auth.status_code == 200
+    assert "success" in res_auth.json()
+
+

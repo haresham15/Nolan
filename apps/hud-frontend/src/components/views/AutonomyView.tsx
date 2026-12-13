@@ -166,13 +166,13 @@ export function AutonomyView() {
       transition={entranceTransition}
       className="space-y-6 max-w-6xl mx-auto pb-16 font-sans"
     >
-      {/* 1. Header Strip: Presence, Global Autonomy Switch & Hydrogen Usage Budget */}
+      {/* 1. Header Strip: Presence, Global Autonomy Switch */}
       <section className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-jarvis-border/70">
         <div>
           <div className="flex items-center gap-2.5">
             <Radio className="w-5 h-5 text-jarvis-cyan" aria-hidden="true" />
             <h1 className="text-xl font-semibold tracking-tight text-neutral-100">
-              Autonomy, Hooks &amp; Voice Escalation
+              Autonomy &amp; Hooks
             </h1>
             <span
               className={`px-2 py-0.5 rounded text-[11px] font-mono uppercase tracking-wider border ${
@@ -184,9 +184,6 @@ export function AutonomyView() {
               {presence.state}
             </span>
           </div>
-          <p className="text-sm text-neutral-400 mt-1">
-            Event-driven hooks, background watchers, Hydrogen token budgets, and live Twilio + Gemini 3.8 phone calls.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
@@ -267,14 +264,14 @@ export function AutonomyView() {
         </section>
       )}
 
-      {/* 3. Operational Telemetry Grid: Hydrogen Budget + Live Outbound Call Trigger */}
+      {/* 3. Operational Telemetry Grid: Token Budget + Voice Escalation */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Hydrogen Token Savings & Budget Gauge */}
+        {/* Token Budget Gauge */}
         <div className="lg:col-span-5 p-5 rounded-xl bg-jarvis-panel border border-jarvis-border/80 space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Gauge className="w-4 h-4 text-jarvis-cyan" aria-hidden="true" />
-              <h2 className="text-sm font-semibold text-neutral-100">Hydrogen Usage &amp; Savings</h2>
+              <h2 className="text-sm font-semibold text-neutral-100">Token Budget</h2>
             </div>
             <span
               className={`text-[11px] font-mono px-2 py-0.5 rounded ${
@@ -283,13 +280,13 @@ export function AutonomyView() {
                   : "bg-emerald-500/15 text-emerald-300"
               }`}
             >
-              {tokenBudget.degraded_mode ? "BUDGET DEGRADED" : "OPTIMAL"}
+              {tokenBudget.degraded_mode ? "Degraded" : "Optimal"}
             </span>
           </div>
 
           <div className="space-y-1.5">
             <div className="flex justify-between text-xs font-mono text-neutral-400">
-              <span>Hourly Autonomous Spend</span>
+              <span>Hourly Spend</span>
               <span className="text-neutral-200">
                 {tokenBudget.hourly_tokens_used.toLocaleString()} / {tokenBudget.hourly_token_limit.toLocaleString()} tok
               </span>
@@ -307,35 +304,32 @@ export function AutonomyView() {
               <div className="text-base font-mono font-semibold text-jarvis-cyan">
                 {tokenBudget.cache_hits_today}
               </div>
-              <div className="text-[11px] text-neutral-400">0-Tok Hits</div>
+              <div className="text-[11px] text-neutral-400">Cached</div>
             </div>
             <div className="p-2.5 rounded-lg bg-jarvis-surface/80 border border-jarvis-border/50">
               <div className="text-base font-mono font-semibold text-emerald-300">
                 {tokenBudget.tokens_saved_estimate.toLocaleString()}
               </div>
-              <div className="text-[11px] text-neutral-400">Tokens Saved</div>
+              <div className="text-[11px] text-neutral-400">Saved</div>
             </div>
             <div className="p-2.5 rounded-lg bg-jarvis-surface/80 border border-jarvis-border/50">
               <div className="text-base font-mono font-semibold text-amber-300">
                 {tokenBudget.hourly_calls_placed}/{tokenBudget.hourly_call_limit}
               </div>
-              <div className="text-[11px] text-neutral-400">Calls / Hr</div>
+              <div className="text-[11px] text-neutral-400">Calls/hr</div>
             </div>
           </div>
         </div>
 
-        {/* Outbound Voice Call Bridge (Twilio Media Streams <-> Gemini 3.8 Live) */}
+        {/* Voice Escalation Bridge */}
         <div className="lg:col-span-7 p-5 rounded-xl bg-jarvis-panel border border-jarvis-border/80 space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <PhoneOutgoing className="w-4 h-4 text-jarvis-cyan" aria-hidden="true" />
               <h2 className="text-sm font-semibold text-neutral-100">
-                Twilio Voice &harr; Gemini 3.8 Live Bridge
+                Voice Escalation
               </h2>
             </div>
-            <span className="text-[11px] font-mono text-neutral-400">
-              Barge-in + NON_BLOCKING Tools
-            </span>
           </div>
 
           <div className="flex flex-col sm:flex-row gap-2.5">
@@ -343,7 +337,7 @@ export function AutonomyView() {
               type="text"
               value={callReason}
               onChange={(e) => setCallReason(e.target.value)}
-              placeholder="Reason for J.A.R.V.I.S. to call your phone..."
+              placeholder="Reason for escalation call..."
               aria-label="Outbound call briefing reason"
               className="flex-1 px-3 py-2 rounded-lg bg-jarvis-surface border border-jarvis-border text-sm text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus:border-jarvis-cyan"
             />
@@ -354,7 +348,7 @@ export function AutonomyView() {
               className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-jarvis-cyan text-neutral-950 font-semibold text-sm hover:opacity-90 disabled:opacity-50 transition-opacity shrink-0"
             >
               <PhoneCall className="w-4 h-4" aria-hidden="true" />
-              {calling ? "Dialing..." : "Call Me Now"}
+              {calling ? "Calling..." : "Call"}
             </button>
           </div>
 

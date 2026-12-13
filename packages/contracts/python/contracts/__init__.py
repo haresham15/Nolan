@@ -27,6 +27,16 @@ from .mcp_protocol import (
     create_tool_call_request,
 )
 
+from .connector_contracts import (
+    TargetConnector,
+    HealthStatus,
+    StreamEventType,
+    ConnectorHealth,
+    StreamEvent,
+    ConnectorResponse,
+    ConnectorAdapter,
+)
+
 __all__ = [
     "PermissionTier",
     "PermissionResolution",
@@ -51,4 +61,11 @@ __all__ = [
     "create_init_request",
     "create_tools_list_request",
     "create_tool_call_request",
+    "TargetConnector",
+    "HealthStatus",
+    "StreamEventType",
+    "ConnectorHealth",
+    "StreamEvent",
+    "ConnectorResponse",
+    "ConnectorAdapter",
 ]

@@ -84,6 +84,20 @@ export interface WorkspaceTreeNode {
   children?: WorkspaceTreeNode[];
 }
 
+export interface AntigravityProject {
+  id: string;
+  name: string;
+  path: string;
+  branch: string;
+  is_dirty: boolean;
+  is_active: boolean;
+  tech_stack: string[];
+  tech_stack_display: string;
+  description: string;
+  last_modified: string;
+  last_modified_ts: number;
+}
+
 export interface ArtifactItem {
   id: string;
   title: string;
@@ -149,6 +163,7 @@ export interface FilePreviewData {
 
 export type ActiveRoute =
   | "overview"
+  | "orb"
   | "command"
   | "autonomy"
   | "runs"
@@ -159,6 +174,50 @@ export type ActiveRoute =
   | "memory"
   | "integrations"
   | "settings";
+
+export type OrbVisualMood =
+  | "IDLE"
+  | "LISTENING"
+  | "THINKING"
+  | "DISPATCHED_LOCAL"
+  | "SPEAKING"
+  | "INSPECTING_PAGE"
+  | "APPROVAL_REQUIRED";
+
+export interface LiveJobItem {
+  job_id: string;
+  goal: string;
+  domain: string;
+  priority: string;
+  status: "QUEUED" | "RUNNING" | "WAITING_APPROVAL" | "COMPLETED" | "FAILED";
+  plan_id?: string | null;
+  summary?: string;
+  pending_gate_id?: string | null;
+  error?: string | null;
+  latency_ms?: number;
+  narrated?: boolean;
+  created_at: string;
+  updated_at: string;
+  completed_at?: string | null;
+}
+
+export interface NeonWorkerTelemetry {
+  workerId: string;
+  taskId: string;
+  profile: "hydrogen-browser" | "hydrogen-dev" | "hydrogen-intel" | "hydrogen-ops";
+  label: string;
+  status: "SPAWNED" | "TOOL_CALLED" | "WAITING_APPROVAL" | "COMPLETED" | "FAILED";
+  lastTool?: string;
+  updatedAt: number;
+}
+
+export interface NeonPendingApproval {
+  gateId: string;
+  workerId?: string;
+  toolName: string;
+  explanation: string;
+  tier: number;
+}
 
 export interface PresenceSnapshot {
   state: "AT_DESK" | "IDLE" | "AWAY" | "DND_SLEEP";
@@ -241,9 +300,33 @@ export interface TokenBudgetData {
   daily_token_limit: number;
   cache_hits_today: number;
   tokens_saved_estimate: number;
+  homelab_tokens_used?: number;
+  local_offload_ratio_pct?: number;
+  cost_usd_saved_today?: number;
   hourly_calls_placed: number;
   hourly_call_limit: number;
   degraded_mode: boolean;
+}
+
+export type HomelabRoutingPolicy = "LOCAL_FIRST" | "HYBRID_BALANCED" | "CLOUD_ONLY";
+
+export interface HomeLabStatusData {
+  online: boolean;
+  endpoint: string;
+  aethergate_endpoint: string;
+  active_model: string;
+  latency_ms?: number | null;
+  cpu_temp_c?: number | null;
+  gpu_temp_c?: number | null;
+  ram_used_pct: number;
+  vram_used_pct: number;
+  queue_depth: number;
+  aethergate_online: boolean;
+  aethergate_cache_hit_rate: number;
+  circuit_open: boolean;
+  circuit_reason?: string | null;
+  routing_policy: HomelabRoutingPolicy;
+  last_checked_at: string;
 }
 
 export type CommandState =
@@ -300,10 +383,15 @@ interface JarvisHudState {
   smartHomeZones: SmartHomeZoneItem[];
   activeFilePreview: FilePreviewData | null;
   expandedFolders: Record<string, boolean>;
+  projects: AntigravityProject[];
+  activeProject: AntigravityProject | null;
 
   // Actions
   setSpotlightOpen: (open: boolean) => void;
   setMcpExplorerOpen: (open: boolean) => void;
+  fetchProjects: () => Promise<void>;
+  selectProject: (path: string) => Promise<void>;
+  openProjectInEditor: (path: string) => Promise<void>;
   setVoiceState: (state: "idle" | "listening" | "thinking" | "speaking" | "interrupted") => void;
   setSttEngine: (engine: "WISPR_FLOW" | "FASTER_WHISPER") => void;
   switchSttEngine: (engine: "WISPR_FLOW" | "FASTER_WHISPER") => Promise<void>;
@@ -332,6 +420,25 @@ interface JarvisHudState {
   voiceCalls: VoiceCallItem[];
   activeCall: VoiceCallItem | null;
   tokenBudget: TokenBudgetData;
+
+  // PRD 1 & PRD 2: Nolan Holographic Orb + Neon Multi-Agent Visual Choreography State
+  orbMood: OrbVisualMood;
+  neonPlanGoal: string | null;
+  neonWorkers: NeonWorkerTelemetry[];
+  neonPendingApproval: NeonPendingApproval | null;
+  orbToolPulseTs: number;
+  liveJobs: LiveJobItem[];
+  lastJobNarration: { job_id: string; status: string; narration: string; ts: number } | null;
+  homelabStatus: HomeLabStatusData | null;
+  homelabCircuitToast: string | null;
+  setOrbMood: (mood: OrbVisualMood) => void;
+  dispatchNeonGoal: (goal: string, context?: string) => Promise<any>;
+  fetchLiveJobs: () => Promise<void>;
+  dispatchLiveJob: (intent: string, domain?: string, priority?: string, context?: string) => Promise<any>;
+  narrateLiveJob: (jobId: string) => Promise<any>;
+  fetchHomelabStatus: (probe?: boolean) => Promise<void>;
+  setHomelabRoutingPolicy: (policy: HomelabRoutingPolicy) => Promise<void>;
+  dismissHomelabToast: () => void;
 
   // Sidebar Actions
   setSidebarOpen: (open: boolean) => void;
@@ -635,6 +742,22 @@ const DEFAULT_TASK_HISTORY: DagHistoryItem[] = [
 let activeWs: WebSocket | null = null;
 let wsReconnectTimeout: any = null;
 
+export function syncTaskbarBadge(count: number) {
+  if (typeof window !== "undefined") {
+    try {
+      const tauri = (window as any).__TAURI__;
+      if (tauri?.core?.invoke) {
+        tauri.core.invoke("set_taskbar_badge", { count }).catch(() => {});
+      }
+      if (count > 0) {
+        document.title = `(${count} PENDING GATE) N.O.L.A.N. — Command Center`;
+      } else {
+        document.title = "N.O.L.A.N. — Autonomous Orchestrator";
+      }
+    } catch {}
+  }
+}
+
 export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
   activeRoute: "overview",
   connectionStatus: "CONNECTING",
@@ -690,6 +813,8 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
   smartHomeZones: [],
   activeFilePreview: null,
   expandedFolders: { apps: true, packages: true, docs: true, services: true },
+  projects: [],
+  activeProject: null,
 
   presence: { state: "AT_DESK", manual_override: null, idle_seconds: 0, is_away: false },
   autonomyPaused: false,
@@ -699,6 +824,15 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
   notifications: [],
   voiceCalls: [],
   activeCall: null,
+  orbMood: "IDLE",
+  neonPlanGoal: null,
+  neonWorkers: [],
+  neonPendingApproval: null,
+  orbToolPulseTs: 0,
+  liveJobs: [],
+  lastJobNarration: null,
+  homelabStatus: null,
+  homelabCircuitToast: null,
   tokenBudget: {
     hourly_tokens_used: 0,
     hourly_token_limit: 50000,
@@ -723,6 +857,111 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
   setMcpExplorerOpen: (open) => set({ mcpExplorerOpen: open }),
   setVoiceState: (state) => set({ voiceState: state }),
   setSttEngine: (engine) => set({ sttEngine: engine }),
+  setOrbMood: (mood) => set({ orbMood: mood }),
+
+  dispatchNeonGoal: async (goal: string, context?: string) => {
+    set({ orbMood: "THINKING", neonPlanGoal: goal, orbToolPulseTs: Date.now() });
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/neon/dispatch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ goal, context }),
+      });
+      const data = await res.json();
+      if (data.voice_summary) {
+        get().addMessage({
+          id: String(Date.now()),
+          sender: "NOLAN",
+          text: data.voice_summary,
+          timestamp: new Date().toLocaleTimeString(),
+        });
+      }
+      if (!data.paused_gate_id) {
+        set({ orbMood: "IDLE" });
+      }
+      return data;
+    } catch (err) {
+      set({ orbMood: "IDLE" });
+      return { success: false, error: String(err) };
+    }
+  },
+
+  fetchLiveJobs: async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/live/jobs`);
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.jobs)) {
+          set({ liveJobs: data.jobs });
+        }
+      }
+    } catch (err) {
+      console.error("Failed to fetch live jobs:", err);
+    }
+  },
+
+  dispatchLiveJob: async (intent: string, domain = "general", priority = "normal", context?: string) => {
+    set({ orbMood: "DISPATCHED_LOCAL", orbToolPulseTs: Date.now() });
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/live/dispatch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ intent, domain, priority, context }),
+      });
+      const data = await res.json();
+      if (data.job) {
+        set((state) => ({
+          liveJobs: [data.job, ...state.liveJobs.filter((j) => j.job_id !== data.job.job_id)].slice(0, 30),
+        }));
+      }
+      return data;
+    } catch (err) {
+      return { success: false, error: String(err) };
+    }
+  },
+
+  narrateLiveJob: async (jobId: string) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/jobs/${jobId}/narrate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      return await res.json();
+    } catch (err) {
+      return { success: false, error: String(err) };
+    }
+  },
+
+  fetchHomelabStatus: async (probe = false) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/homelab/status${probe ? "?probe=true" : ""}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.homelab) set({ homelabStatus: data.homelab });
+      }
+    } catch (err) {
+      console.error("Failed to fetch Home Lab status:", err);
+    }
+  },
+
+  setHomelabRoutingPolicy: async (policy: HomelabRoutingPolicy) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/homelab/routing`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ policy }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.homelab) set({ homelabStatus: data.homelab });
+      }
+    } catch (err) {
+      console.error("Failed to update Home Lab routing policy:", err);
+    }
+  },
+
+  dismissHomelabToast: () => set({ homelabCircuitToast: null }),
 
   switchSttEngine: async (engine) => {
     set({ sttEngine: engine });
@@ -751,7 +990,10 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
       return { currentDag: { ...state.currentDag, nodes: updatedNodes } };
     }),
 
-  setPendingGates: (gates) => set({ pendingGates: gates }),
+  setPendingGates: (gates) => {
+    syncTaskbarBadge(gates.length);
+    set({ pendingGates: gates });
+  },
 
   sendCommand: async (prompt, inputMode = "TEXT") => {
     const userMsg: ChatMessage = {
@@ -826,9 +1068,11 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
         }),
       });
       if (res.ok) {
-        set((state) => ({
-          pendingGates: state.pendingGates.filter((g) => g.gate_id !== gateId),
-        }));
+        set((state) => {
+          const remaining = state.pendingGates.filter((g) => g.gate_id !== gateId);
+          syncTaskbarBadge(remaining.length);
+          return { pendingGates: remaining };
+        });
       }
     } catch (err) {
       console.error("Failed to resolve gate:", err);
@@ -924,6 +1168,53 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
       },
     })),
 
+  fetchProjects: async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/workspace/projects`);
+      if (res.ok) {
+        const data = await res.json();
+        const list = data.projects || [];
+        const active = list.find((p: AntigravityProject) => p.is_active) || list[0] || null;
+        set({ projects: list, activeProject: active });
+      }
+    } catch (e) {
+      console.error("Failed to fetch projects:", e);
+    }
+  },
+
+  selectProject: async (path: string) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/workspace/projects/select`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path }),
+      });
+      if (res.ok) {
+        const current = get().projects.map((p) => ({
+          ...p,
+          is_active: p.path.toLowerCase() === path.toLowerCase(),
+        }));
+        const active = current.find((p) => p.is_active) || null;
+        set({ projects: current, activeProject: active });
+        await get().fetchWorkspaceTree();
+      }
+    } catch (e) {
+      console.error("Failed to switch project:", e);
+    }
+  },
+
+  openProjectInEditor: async (path: string) => {
+    try {
+      await fetch(`${API_BASE}/api/v1/workspace/projects/open`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path }),
+      });
+    } catch (e) {
+      console.error("Failed to open project in editor:", e);
+    }
+  },
+
   fetchWorkspaceTree: async () => {
     try {
       const res = await fetch(`${API_BASE}/api/v1/workspace/tree`);
@@ -1015,6 +1306,7 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
     } catch (e) {
       console.error("Failed to post abort to daemon:", e);
     }
+    syncTaskbarBadge(0);
     set({
       commandState: "failed",
       voiceState: "idle",
@@ -1032,12 +1324,14 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
     await Promise.allSettled([
       get().fetchMcpServers(),
       get().fetchActiveWindow(),
+      get().fetchProjects(),
       get().fetchWorkspaceTree(),
       get().fetchArtifactsList(),
       get().fetchTaskHistory(),
       get().fetchAcademicCourses(),
       get().fetchSmartHomeZones(),
       get().fetchAutonomyState(),
+      get().fetchHomelabStatus(),
     ]);
   },
 
@@ -1226,7 +1520,10 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
             const { event_type, payload } = data;
             if (event_type === "handshake.ready") {
               if (payload.lighting) set({ lighting: payload.lighting });
-              if (payload.pending_gates) set({ pendingGates: payload.pending_gates });
+              if (payload.pending_gates) {
+                syncTaskbarBadge(payload.pending_gates.length);
+                set({ pendingGates: payload.pending_gates });
+              }
               if (payload.mcp_servers) set({ mcpServers: payload.mcp_servers });
               if (payload.active_window) set({ activeWindow: payload.active_window });
               if (payload.presence) set({ presence: payload.presence });
@@ -1267,6 +1564,103 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
                 activeCall: null,
                 voiceCalls: [payload, ...state.voiceCalls.filter((c) => c.id !== payload.id)].slice(0, 30),
               }));
+            } else if (event_type === "hud.orb.mood") {
+              if (payload.state) set({ orbMood: payload.state });
+            } else if (event_type === "live.job.updated") {
+              const job = payload as LiveJobItem;
+              set((state) => {
+                const updatedJobs = [job, ...state.liveJobs.filter((j) => j.job_id !== job.job_id)].slice(0, 30);
+                const nextMood =
+                  job.status === "WAITING_APPROVAL"
+                    ? "APPROVAL_REQUIRED"
+                    : job.status === "QUEUED" || job.status === "RUNNING"
+                      ? state.orbMood === "IDLE" || state.orbMood === "LISTENING"
+                        ? "DISPATCHED_LOCAL"
+                        : state.orbMood
+                      : state.orbMood === "DISPATCHED_LOCAL"
+                        ? "IDLE"
+                        : state.orbMood;
+                return {
+                  liveJobs: updatedJobs,
+                  orbMood: nextMood,
+                  orbToolPulseTs: Date.now(),
+                };
+              });
+            } else if (event_type === "live.job.narrate") {
+              set({
+                lastJobNarration: {
+                  job_id: payload.job_id,
+                  status: payload.status,
+                  narration: payload.narration,
+                  ts: Date.now(),
+                },
+              });
+            } else if (event_type === "homelab.status.update") {
+              set({ homelabStatus: payload as HomeLabStatusData });
+            } else if (event_type === "homelab.circuit.degraded") {
+              set({ homelabCircuitToast: String(payload.message || "Home Lab circuit breaker tripped; using Cloud.") });
+            } else if (event_type === "neon.PLAN_CREATED") {
+              set({
+                orbMood: "THINKING",
+                neonPlanGoal: payload.goal || null,
+                neonWorkers: [],
+                neonPendingApproval: null,
+                orbToolPulseTs: Date.now(),
+              });
+            } else if (event_type === "neon.AGENT_SPAWNED") {
+              set((state) => ({
+                orbMood: "THINKING",
+                orbToolPulseTs: Date.now(),
+                neonWorkers: [
+                  ...state.neonWorkers.filter((w) => w.workerId !== payload.worker_id),
+                  {
+                    workerId: payload.worker_id,
+                    taskId: payload.task_id,
+                    profile: payload.profile,
+                    label: payload.label || payload.task_id,
+                    status: "SPAWNED",
+                    updatedAt: Date.now(),
+                  },
+                ],
+              }));
+            } else if (event_type === "neon.TOOL_CALLED") {
+              set((state) => ({
+                orbToolPulseTs: Date.now(),
+                orbMood: String(payload.tool || "").includes("dia_") ? "INSPECTING_PAGE" : "THINKING",
+                neonWorkers: state.neonWorkers.map((w) =>
+                  w.workerId === payload.worker_id
+                    ? { ...w, status: "TOOL_CALLED", lastTool: payload.tool, updatedAt: Date.now() }
+                    : w
+                ),
+              }));
+            } else if (event_type === "neon.APPROVAL_REQUIRED") {
+              set((state) => ({
+                orbMood: "APPROVAL_REQUIRED",
+                orbToolPulseTs: Date.now(),
+                neonPendingApproval: {
+                  gateId: payload.gate_id,
+                  workerId: payload.worker_id,
+                  toolName: payload.tool_name,
+                  explanation: payload.explanation,
+                  tier: payload.tier ?? 1,
+                },
+                neonWorkers: state.neonWorkers.map((w) =>
+                  w.workerId === payload.worker_id ? { ...w, status: "WAITING_APPROVAL", updatedAt: Date.now() } : w
+                ),
+              }));
+            } else if (event_type === "neon.ARTIFACT_READY" || event_type === "neon.AGENT_FAILED") {
+              const finalStatus = event_type === "neon.ARTIFACT_READY" ? "COMPLETED" : "FAILED";
+              set((state) => {
+                const updated = state.neonWorkers.map((w) =>
+                  w.workerId === payload.worker_id ? { ...w, status: finalStatus as NeonWorkerTelemetry["status"], updatedAt: Date.now() } : w
+                );
+                const anyActive = updated.some((w) => w.status !== "COMPLETED" && w.status !== "FAILED");
+                return {
+                  neonWorkers: updated,
+                  orbMood: anyActive ? state.orbMood : "IDLE",
+                  orbToolPulseTs: Date.now(),
+                };
+              });
             } else if (event_type === "event.hook.executed") {
               const run = payload.payload || payload;
               set((state) => ({
@@ -1278,18 +1672,27 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
             } else if (event_type === "hydrogen.dag.node_update") {
               get().updateDagNode(payload);
             } else if (event_type === "permission.gate.pending") {
-              set((state) => ({
-                pendingGates: [...state.pendingGates, payload],
-                commandState: "waiting_approval",
-                approvalModalGate: payload,
-              }));
+              set((state) => {
+                const nextGates = [...state.pendingGates, payload];
+                syncTaskbarBadge(nextGates.length);
+                return {
+                  pendingGates: nextGates,
+                  commandState: "waiting_approval",
+                  approvalModalGate: payload,
+                };
+              });
             } else if (event_type === "permission.gate.resolved") {
-              set((state) => ({
-                pendingGates: state.pendingGates.filter((g) => g.gate_id !== payload.gate_id),
-                approvalModalGate: null,
-                commandState: "executing",
-              }));
+              set((state) => {
+                const nextGates = state.pendingGates.filter((g) => g.gate_id !== payload.gate_id);
+                syncTaskbarBadge(nextGates.length);
+                return {
+                  pendingGates: nextGates,
+                  approvalModalGate: null,
+                  commandState: "executing",
+                };
+              });
             } else if (event_type === "agent.aborted") {
+              syncTaskbarBadge(0);
               set({
                 commandState: "failed",
                 voiceState: "idle",
@@ -1335,3 +1738,5 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
     connect();
   },
 }));
+
+export const useNolanHudStore = useJarvisHudStore;

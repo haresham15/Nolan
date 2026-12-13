@@ -32,18 +32,18 @@ export function SpotlightCommandBar() {
   };
 
   const quickProtocols = [
-    { label: "Deep Engineering Sprint", action: () => triggerProtocol("PROTOCOL_02_DEEP_SPRINT") },
-    { label: "Morning Boot Briefing", action: () => triggerProtocol("PROTOCOL_01_MORNING_BOOT") },
-    { label: "Cinema / Grading Bias Mode", action: () => handleExecute("Set room lights to cinema mode") },
-    { label: "Night Sleep Protocol", action: () => triggerProtocol("PROTOCOL_08_NIGHT_SHUTDOWN") },
+    { label: "Deep Sprint", action: () => triggerProtocol("PROTOCOL_02_DEEP_SPRINT") },
+    { label: "Morning Briefing", action: () => triggerProtocol("PROTOCOL_01_MORNING_BOOT") },
+    { label: "Cinema Lighting", action: () => handleExecute("Set room lights to cinema mode") },
+    { label: "Night Sleep Mode", action: () => triggerProtocol("PROTOCOL_08_NIGHT_SHUTDOWN") },
   ];
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center pt-24 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
-      <div className="w-full max-w-xl bg-jarvis-panel border border-jarvis-cyan/60 rounded-xl shadow-2xl overflow-hidden shadow-[0_0_30px_rgba(56,189,248,0.2)]">
+      <div className="w-full max-w-xl bg-[#0D1117] border border-white/10 rounded-xl shadow-2xl overflow-hidden">
         {/* Input Bar */}
-        <div className="flex items-center px-4 py-3 bg-jarvis-surface/90 border-b border-jarvis-border/60">
-          <Search className="w-5 h-5 text-jarvis-cyan mr-3" />
+        <div className="flex items-center px-4 py-3 bg-[#0A0D14] border-b border-white/10">
+          <Search className="w-4 h-4 text-neutral-400 mr-3" />
           <input
             type="text"
             autoFocus
@@ -54,13 +54,13 @@ export function SpotlightCommandBar() {
                 handleExecute(query.trim());
               }
             }}
-            placeholder="Ask J.A.R.V.I.S. anything or trigger macro protocol..."
-            className="w-full bg-transparent text-sm text-neutral-100 placeholder-neutral-500 font-mono focus:outline-none"
+            placeholder="Ask a question or enter a command..."
+            className="w-full bg-transparent text-sm text-neutral-100 placeholder-neutral-500 font-sans focus:outline-none"
           />
           <button
-            onClick={() => handleExecute("Jarvis, report status")}
-            className="p-1.5 rounded-lg text-neutral-400 hover:text-jarvis-cyan transition-colors"
-            title="Push to talk"
+            onClick={() => handleExecute("Report status")}
+            className="p-1.5 rounded-lg text-neutral-400 hover:text-white transition-colors"
+            title="Voice command"
           >
             <Mic className="w-4 h-4" />
           </button>
@@ -73,9 +73,9 @@ export function SpotlightCommandBar() {
         </div>
 
         {/* Quick Protocol Suggestions */}
-        <div className="p-3 bg-jarvis-card/40">
-          <div className="text-[10px] font-mono text-neutral-400 uppercase tracking-wider mb-2 px-1">
-            Proactive Macro Protocols
+        <div className="p-3">
+          <div className="text-[11px] font-medium text-neutral-400 mb-2 px-1">
+            Quick Actions
           </div>
           <div className="space-y-1">
             {quickProtocols.map((p, idx) => (
@@ -85,13 +85,12 @@ export function SpotlightCommandBar() {
                   p.action();
                   setSpotlightOpen(false);
                 }}
-                className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-jarvis-surface/60 hover:bg-jarvis-surface border border-transparent hover:border-jarvis-cyan/30 text-xs font-mono text-neutral-200 transition-colors text-left"
+                className="w-full flex items-center justify-between px-3 py-2 rounded-lg hover:bg-white/5 border border-transparent hover:border-white/10 text-xs font-sans text-neutral-200 transition-colors text-left cursor-pointer"
               >
                 <div className="flex items-center gap-2">
-                  <Sparkles className="w-3.5 h-3.5 text-jarvis-gold" />
+                  <Sparkles className="w-3.5 h-3.5 text-neutral-400" />
                   <span>{p.label}</span>
                 </div>
-                <span className="text-[10px] text-neutral-500 font-mono">Execute</span>
               </button>
             ))}
           </div>

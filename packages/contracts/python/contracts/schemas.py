@@ -25,6 +25,7 @@ class PermissionResolution(str, Enum):
 
 class ModelTarget(str, Enum):
     HYDROGEN = "HYDROGEN"
+    HOMELAB_QWEN = "HOMELAB_QWEN"
     ARGON = "ARGON"
     CLAUDE = "CLAUDE"
     AGY_FLASH = "AGY_FLASH"

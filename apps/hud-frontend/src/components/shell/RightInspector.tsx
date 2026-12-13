@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect } from "react";
-import { useJarvisHudStore, InspectorTab } from "@/store/hudStore";
+import { useNolanHudStore, InspectorTab } from "@/store/hudStore";
+import { LiveJobTray } from "@/components/LiveJobTray";
 import {
   X,
   GitBranch,
@@ -29,7 +30,7 @@ export function RightInspector() {
     openFilePreview,
     modelMetrics,
     activeWindow,
-  } = useJarvisHudStore();
+  } = useNolanHudStore();
 
   // Listen to Escape or Ctrl+I to toggle
   useEffect(() => {
@@ -46,10 +47,10 @@ export function RightInspector() {
   if (!inspectorOpen) return null;
 
   const tabs: { id: InspectorTab; label: string; icon: React.ElementType }[] = [
-    { id: "plan", label: "Plan & DAG", icon: GitBranch },
+    { id: "plan", label: "Plan", icon: GitBranch },
     { id: "artifacts", label: "Artifacts", icon: Layers },
     { id: "agents", label: "Agents", icon: Cpu },
-    { id: "tools", label: "Tool actions", icon: Wrench },
+    { id: "tools", label: "Tools", icon: Wrench },
     { id: "context", label: "Context", icon: Info },
   ];
 
@@ -106,22 +107,16 @@ export function RightInspector() {
           <div>
             {!currentDag || currentDag.nodes.length === 0 ? (
               <div className="py-12 text-center text-neutral-500 text-xs">
-                No active DAG execution graph.
-                <p className="mt-1 text-[11px] text-neutral-600">Submit a prompt to view live task nodes.</p>
+                No active execution plan.
               </div>
             ) : (
               <div className="space-y-3">
                 <div className="p-3 rounded-lg bg-jarvis-panel border border-jarvis-border/60 space-y-1">
-                  <div className="text-[11px] font-semibold text-neutral-400">PROMPT</div>
                   <p className="text-xs text-neutral-200 leading-snug">{currentDag.prompt}</p>
                   <div className="pt-2 flex items-center justify-between text-[10px] text-neutral-400">
-                    <span>Latency: {currentDag.execution_time_ms || 15}ms</span>
-                    <span className="text-emerald-400 font-semibold">{currentDag.status}</span>
+                    <span>{currentDag.execution_time_ms || 15}ms</span>
+                    <span className="text-emerald-400 font-medium">{currentDag.status}</span>
                   </div>
-                </div>
-
-                <div className="text-[11px] font-semibold text-neutral-400 pt-1 uppercase tracking-wider">
-                  Task Execution Nodes
                 </div>
 
                 <div className="space-y-2">
@@ -165,8 +160,8 @@ export function RightInspector() {
         {/* TAB 2: ARTIFACTS */}
         {inspectorTab === "artifacts" && (
           <div className="space-y-2">
-            <div className="text-[11px] font-semibold text-neutral-400 uppercase tracking-wider">
-              Project Deliverables
+            <div className="text-[11px] font-medium text-neutral-400">
+              Deliverables
             </div>
             {artifactsList.map((art) => (
               <div
@@ -199,9 +194,10 @@ export function RightInspector() {
 
         {/* TAB 3: AGENTS & USAGE */}
         {inspectorTab === "agents" && (
-          <div className="space-y-2">
-            <div className="text-[11px] font-semibold text-neutral-400 uppercase tracking-wider">
-              Model Allocation & Latency
+          <div className="space-y-3">
+            <LiveJobTray compact />
+            <div className="text-[11px] font-medium text-neutral-400">
+              Active Models
             </div>
             {Object.entries(modelMetrics).map(([key, model]) => (
               <div
@@ -231,20 +227,20 @@ export function RightInspector() {
         {/* TAB 4: TOOL ACTIONS */}
         {inspectorTab === "tools" && (
           <div className="space-y-2">
-            <div className="text-[11px] font-semibold text-neutral-400 uppercase tracking-wider">
-              Model Context Protocol Tool Logs
+            <div className="text-[11px] font-medium text-neutral-400">
+              Tool Activity
             </div>
             <div className="p-3 rounded-lg bg-jarvis-panel/60 border border-jarvis-border/60 text-neutral-400 text-xs leading-relaxed">
               <span className="text-emerald-400 font-semibold">[mcp-git]</span> diff_working_tree
-              <p className="text-[11px] text-neutral-500 mt-0.5">Execution: 4ms • 0 uncommitted changes</p>
+              <p className="text-[11px] text-neutral-500 mt-0.5">4ms • clean working tree</p>
             </div>
             <div className="p-3 rounded-lg bg-jarvis-panel/60 border border-jarvis-border/60 text-neutral-400 text-xs leading-relaxed">
               <span className="text-jarvis-cyan font-semibold">[mcp-smart-home]</span> get_lighting_state
-              <p className="text-[11px] text-neutral-500 mt-0.5">Execution: 12ms • Desk Lightbar (85%)</p>
+              <p className="text-[11px] text-neutral-500 mt-0.5">12ms • Desk Lightbar (85%)</p>
             </div>
             <div className="p-3 rounded-lg bg-jarvis-panel/60 border border-jarvis-border/60 text-neutral-400 text-xs leading-relaxed">
               <span className="text-amber-400 font-semibold">[mcp-academic-split]</span> read_rubric
-              <p className="text-[11px] text-neutral-500 mt-0.5">Execution: 28ms • CSE 3461 Lab 3</p>
+              <p className="text-[11px] text-neutral-500 mt-0.5">28ms • CSE 3461</p>
             </div>
           </div>
         )}
@@ -252,19 +248,16 @@ export function RightInspector() {
         {/* TAB 5: CONTEXT */}
         {inspectorTab === "context" && (
           <div className="space-y-3">
-            <div className="text-[11px] font-semibold text-neutral-400 uppercase tracking-wider">
-              Foreground Environment
+            <div className="text-[11px] font-medium text-neutral-400">
+              Active Window
             </div>
             {activeWindow ? (
               <div className="p-3 rounded-lg bg-jarvis-panel/70 border border-jarvis-border/60 space-y-1">
-                <span className="text-[10px] text-jarvis-cyan font-bold uppercase">
+                <span className="text-[10px] text-jarvis-cyan font-semibold uppercase">
                   {activeWindow.category}
                 </span>
                 <p className="font-semibold text-neutral-200">{activeWindow.title}</p>
-                <div className="text-[11px] text-neutral-400">Process: {activeWindow.process_name} (PID: {activeWindow.pid})</div>
-                <div className="text-[10px] text-neutral-500 pt-1">
-                  Biased in Wispr Flow dictation vocabulary.
-                </div>
+                <div className="text-[11px] text-neutral-400">{activeWindow.process_name} (PID: {activeWindow.pid})</div>
               </div>
             ) : (
               <div className="text-neutral-500 text-xs">Awaiting active window telemetry...</div>

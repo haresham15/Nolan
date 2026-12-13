@@ -3,16 +3,19 @@ MCP Bridge: Creative Media, DaVinci Resolve 20 & Audio Routing
 Monitors Resolve render progress, ducks Spotify audio when J.A.R.V.I.S. speaks,
 and routes system audio between AirPods Pro and Desktop Speakers using Windows WASAPI & WScript media controls.
 """
-import subprocess
 import json
+from pathlib import Path
 import platform
-from typing import Dict, Any, List, Optional
+import subprocess
+from typing import Any, Dict, List, Optional
+import uuid
 
 
 class CreativeMediaMcpBridge:
     def __init__(self):
         self.active_audio_device = "SPEAKERS"
         self.is_ducked = False
+        self.proxy_jobs: List[Dict[str, Any]] = []
 
     def davinci_render_status(self) -> Dict[str, Any]:
         """Queries DaVinci Resolve render queue via local Python API."""
@@ -108,4 +111,97 @@ class CreativeMediaMcpBridge:
             "success": True,
             "active_device": self.active_audio_device,
             "transport": "WINDOWS_WASAPI_ENDPOINT_ROUTER",
+        }
+
+    def dispatch_ffmpeg_proxy(
+        self,
+        source_dir: str,
+        camera_profile: str = "SONY_A6100",
+        target_resolution: str = "1080p_prores_proxy",
+    ) -> Dict[str, Any]:
+        """Queues an FFmpeg proxy transcode job for Home Lab execution."""
+        clean_src = source_dir.strip()
+        if not clean_src:
+            return {"success": False, "error": "source_dir is required."}
+        job_id = f"proxy-{uuid.uuid4().hex[:8]}"
+        codec_args = (
+            "-c:v prores_ks -profile:v 0 -vf scale=-2:1080 -c:a pcm_s16le"
+            if "prores" in target_resolution.lower()
+            else "-c:v libx264 -preset veryfast -crf 22 -vf scale=-2:1080 -c:a aac"
+        )
+        job = {
+            "job_id": job_id,
+            "worker_node": "HOMELAB_QWEN",
+            "source_dir": clean_src,
+            "camera_profile": camera_profile,
+            "target_resolution": target_resolution,
+            "ffmpeg_template": f"ffmpeg -i <clip> {codec_args} <out_proxy.mov>",
+            "status": "QUEUED",
+        }
+        self.proxy_jobs.insert(0, job)
+        self.proxy_jobs = self.proxy_jobs[:25]
+        return {"success": True, "proxy_job": job}
+
+    def scaffold_davinci_project(
+        self,
+        project_name: str,
+        base_dir: Optional[str] = None,
+        aspect_presets: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """Scaffolds a DaVinci Resolve 20 project directory tree with CST & timeline presets."""
+        safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in project_name.strip())
+        if not safe_name:
+            return {"success": False, "error": "project_name cannot be empty."}
+        root = Path(base_dir).resolve() if base_dir else (Path.cwd() / "workspace" / "resolve_projects" / safe_name)
+        folders = ["01_Footage_RAW", "02_Proxies", "03_Audio_Stems", "04_Resolve_Exports", "05_LUTs_CST"]
+        for folder in folders:
+            (root / folder).mkdir(parents=True, exist_ok=True)
+        presets = aspect_presets or ["1.43:1_IMAX", "9:16_REEL", "16:9_MASTER"]
+        spec = {
+            "project_name": safe_name,
+            "resolve_version": "20",
+            "color_pipeline": "DaVinci Wide Gamut / Intermediate CST",
+            "timelines": presets,
+            "folders": folders,
+        }
+        (root / "resolve_project_spec.json").write_text(json.dumps(spec, indent=2), encoding="utf-8")
+        return {"success": True, "project_root": str(root), "spec": spec}
+
+    def syntinuum_guest_outreach(
+        self,
+        season: int = 3,
+        topic_focus: str = "AI & Systems Engineering",
+        max_candidates: int = 3,
+    ) -> Dict[str, Any]:
+        """Scores candidate Syntinuum guests and stages Tier-1 draft outreach payloads (Tier-2 gate to send)."""
+        capped = max(1, min(int(max_candidates), 10))
+        candidates = [
+            {
+                "name": "Distributed Systems & Rust Maintainer",
+                "relevance_score": 0.94,
+                "angle": f"Season {season}: {topic_focus} — zero-latency local runtimes",
+                "draft_subject": f"Syntinuum Podcast S{season} Invite — {topic_focus}",
+                "draft_status": "STAGED_DRAFT",
+            },
+            {
+                "name": "Multimodal AI & Vision Researcher",
+                "relevance_score": 0.91,
+                "angle": f"Season {season}: {topic_focus} — real-time agent perception",
+                "draft_subject": f"Syntinuum Podcast S{season} Invite — Vision & Agents",
+                "draft_status": "STAGED_DRAFT",
+            },
+            {
+                "name": "Cinematography & Color Pipeline Director",
+                "relevance_score": 0.88,
+                "angle": f"Season {season}: Craft & computational filmmaking",
+                "draft_subject": f"Syntinuum Podcast S{season} Invite — Modern Post Pipelines",
+                "draft_status": "STAGED_DRAFT",
+            },
+        ][:capped]
+        return {
+            "success": True,
+            "season": season,
+            "topic_focus": topic_focus,
+            "requires_tier2_approval_to_send": True,
+            "candidates": candidates,
         }

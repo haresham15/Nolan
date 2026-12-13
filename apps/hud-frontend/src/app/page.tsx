@@ -12,6 +12,7 @@ import { FilePreviewModal } from "@/components/FilePreviewModal";
 
 // Redesigned Route Views
 import { OverviewView } from "@/components/views/OverviewView";
+import { OrbView } from "@/components/views/OrbView";
 import { CommandView } from "@/components/views/CommandView";
 import { AutonomyView } from "@/components/views/AutonomyView";
 import { RunsView } from "@/components/views/RunsView";
@@ -29,12 +30,21 @@ export default function JarvisHudDashboard() {
   useEffect(() => {
     useJarvisHudStore.getState().initWebSocket();
     useJarvisHudStore.getState().loadInitialData();
+
+    // Zero-flash atomic handoff: notify Tauri desktop shell that frontend is hydrated and painted
+    if (typeof window !== "undefined" && (window as any).__TAURI__?.core) {
+      setTimeout(() => {
+        (window as any).__TAURI__.core.invoke("close_splash");
+      }, 80);
+    }
   }, []);
 
   const renderActiveRoute = () => {
     switch (activeRoute) {
       case "overview":
         return <OverviewView />;
+      case "orb":
+        return <OrbView />;
       case "command":
         return <CommandView />;
       case "autonomy":

@@ -1,0 +1,59 @@
+{
+  "manifest_version": 3,
+  "name": "Nolan Holographic Assistant for Dia",
+  "version": "1.0.0",
+  "description": "Audio-reactive 3D Nolan HUD, Gemini 3.8 Live voice assistant, and PII-safe on-demand page inspector for Dia.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "Open Nolan Holographic Side Panel"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "permissions": [
+    "tabs",
+    "activeTab",
+    "scripting",
+    "sidePanel",
+    "storage",
+    "alarms"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "src/background.ts",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["src/content/index.ts"],
+      "run_at": "document_idle"
+    }
+  ],
+  "commands": {
+    "toggle-nolan-overlay": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+N",
+        "mac": "Command+Shift+N"
+      },
+      "description": "Toggle Nolan Shadow DOM overlay and inspect active tab"
+    }
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "worklets/capture-processor.js",
+        "worklets/playback-processor.js",
+        "icons/*"
+      ],
+      "matches": ["http://*/*", "https://*/*"]
+    }
+  ]
+}

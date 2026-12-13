@@ -2,6 +2,7 @@
 
 import React, { useEffect } from "react";
 import { useJarvisHudStore, ActiveRoute } from "@/store/hudStore";
+import { motion } from "framer-motion";
 import {
   Compass,
   Terminal,
@@ -17,6 +18,7 @@ import {
   PanelLeftOpen,
   AlertTriangle,
   Radio,
+  Sparkles,
 } from "lucide-react";
 
 export function NavigationRail() {
@@ -30,6 +32,8 @@ export function NavigationRail() {
   const mcpServersLength = useJarvisHudStore((s) => s.mcpServers.length);
   const activeHooksCount = useJarvisHudStore((s) => s.hooks.filter((h) => h.enabled).length);
   const activeCall = useJarvisHudStore((s) => s.activeCall);
+  const activeNeonWorkers = useJarvisHudStore((s) => s.neonWorkers.filter((w) => w.status !== "COMPLETED" && w.status !== "FAILED").length);
+  const orbMood = useJarvisHudStore((s) => s.orbMood);
 
   // Keyboard shortcut Ctrl+B to toggle sidebar
   useEffect(() => {
@@ -48,29 +52,31 @@ export function NavigationRail() {
     label: string;
     icon: React.ElementType;
     badge?: string | number;
-    badgeColor?: string;
+    badgeVariant?: "default" | "active" | "warn" | "pulse";
   }[] = [
     { id: "overview", label: "Overview", icon: Compass },
+    {
+      id: "orb",
+      label: "Orb",
+      icon: Sparkles,
+      badge: orbMood === "APPROVAL_REQUIRED" ? "Gate" : undefined,
+      badgeVariant: "warn",
+    },
     {
       id: "command",
       label: "Command",
       icon: Terminal,
-      badge: commandState !== "idle" && commandState !== "completed" ? "Active" : undefined,
-      badgeColor: "bg-jarvis-cyan text-neutral-950",
+      badge: commandState !== "idle" && commandState !== "completed" ? "Live" : undefined,
+      badgeVariant: "active",
     },
     {
       id: "autonomy",
       label: "Autonomy",
       icon: Radio,
-      badge: activeCall ? "LIVE CALL" : activeHooksCount > 0 ? activeHooksCount : undefined,
-      badgeColor: activeCall ? "bg-emerald-400 text-neutral-950" : undefined,
+      badge: pendingGatesLength > 0 ? `${pendingGatesLength}` : undefined,
+      badgeVariant: "warn",
     },
-    {
-      id: "runs",
-      label: "Runs",
-      icon: History,
-      badge: taskHistoryLength > 0 ? taskHistoryLength : undefined,
-    },
+    { id: "runs", label: "Runs", icon: History },
     { id: "projects", label: "Projects", icon: FolderGit2 },
     { id: "study", label: "Study", icon: GraduationCap },
     { id: "environment", label: "Environment", icon: Home },
@@ -81,22 +87,15 @@ export function NavigationRail() {
     label: string;
     icon: React.ElementType;
     badge?: string | number;
-    badgeColor?: string;
+    badgeVariant?: "default" | "active" | "warn";
   }[] = [
-    { id: "agents", label: "Agents & usage", icon: Cpu },
+    { id: "agents", label: "Agents", icon: Cpu },
     { id: "memory", label: "Memory", icon: Brain },
-    {
-      id: "integrations",
-      label: "Integrations",
-      icon: Network,
-      badge: mcpServersLength || 11,
-    },
+    { id: "integrations", label: "Integrations", icon: Network },
     {
       id: "settings",
-      label: "Settings & security",
+      label: "Settings",
       icon: Shield,
-      badge: pendingGatesLength > 0 ? pendingGatesLength : undefined,
-      badgeColor: "bg-amber-400 text-neutral-950",
     },
   ];
 
@@ -108,7 +107,7 @@ export function NavigationRail() {
       label: string;
       icon: React.ElementType;
       badge?: string | number;
-      badgeColor?: string;
+      badgeVariant?: "default" | "active" | "warn" | "pulse";
     };
   }) => {
     const Icon = item.icon;
@@ -117,34 +116,37 @@ export function NavigationRail() {
     return (
       <button
         onClick={() => setActiveRoute(item.id)}
-        className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-sans font-medium transition-all group relative ${
+        className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-xs font-sans font-medium transition-colors group relative cursor-pointer ${
           isActive
-            ? "bg-jarvis-panel text-neutral-100 border border-jarvis-border/80 shadow-sm"
-            : "text-neutral-400 hover:text-neutral-200 hover:bg-jarvis-panel/50 border border-transparent"
+            ? "text-white bg-white/[0.08]"
+            : "text-neutral-400 hover:text-neutral-200 hover:bg-white/[0.04]"
         } ${!sidebarOpen ? "justify-center px-2" : ""}`}
         title={item.label}
       >
-        {/* Active border accent */}
         {isActive && (
-          <div className="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r bg-jarvis-cyan shadow-[0_0_8px_rgba(56,189,248,0.5)]" />
+          <div className="absolute left-0 top-1 bottom-1 w-0.5 rounded-full bg-[#00E5FF]" />
         )}
 
         <Icon
           className={`w-4 h-4 shrink-0 transition-colors ${
-            isActive ? "text-jarvis-cyan" : "text-neutral-400 group-hover:text-neutral-200"
+            isActive ? "text-[#00E5FF]" : "text-neutral-400 group-hover:text-neutral-200"
           }`}
         />
 
         {sidebarOpen && (
-          <span className="truncate text-left flex-1 font-sans text-sm">
+          <span className="truncate text-left flex-1 font-sans">
             {item.label}
           </span>
         )}
 
         {sidebarOpen && item.badge !== undefined && (
           <span
-            className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold ${
-              item.badgeColor || "bg-jarvis-card text-neutral-400 border border-jarvis-border/60"
+            className={`px-1.5 py-0.2 rounded text-[10px] font-mono font-semibold ${
+              item.badgeVariant === "warn"
+                ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
+                : item.badgeVariant === "active"
+                ? "bg-[#00E5FF]/20 text-[#00E5FF] border border-[#00E5FF]/40"
+                : "bg-white/10 text-neutral-300"
             }`}
           >
             {item.badge}
@@ -152,7 +154,13 @@ export function NavigationRail() {
         )}
 
         {!sidebarOpen && item.badge !== undefined && (
-          <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-jarvis-cyan" />
+          <span
+            className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
+              item.badgeVariant === "warn"
+                ? "bg-amber-400"
+                : "bg-[#00E5FF]"
+            }`}
+          />
         )}
       </button>
     );
@@ -160,20 +168,20 @@ export function NavigationRail() {
 
   return (
     <aside
-      className={`h-full bg-jarvis-surface border-r border-jarvis-border/80 flex flex-col justify-between transition-all duration-200 select-none shrink-0 z-20 ${
-        sidebarOpen ? "w-60 p-3" : "w-16 p-2"
+      className={`h-full bg-[#0A0D14] border-r border-white/10 flex flex-col justify-between transition-all duration-200 select-none shrink-0 z-20 ${
+        sidebarOpen ? "w-56 p-3" : "w-14 p-2"
       }`}
     >
-      {/* Top Nav Items */}
-      <div className="space-y-6">
+      {/* Top Navigation Sections */}
+      <div className="space-y-5">
         {/* Main Section */}
         <div>
           {sidebarOpen && (
-            <div className="px-3 pb-2 text-[11px] font-mono uppercase tracking-wider text-neutral-500 font-semibold">
-              Main
+            <div className="px-3 pb-2 text-[10px] font-mono uppercase tracking-wider text-neutral-500 font-semibold">
+              Workspace
             </div>
           )}
-          <nav className="space-y-1">
+          <nav className="space-y-0.5">
             {mainNavItems.map((item) => (
               <NavButton key={item.id} item={item} />
             ))}
@@ -183,11 +191,11 @@ export function NavigationRail() {
         {/* System Section */}
         <div>
           {sidebarOpen && (
-            <div className="px-3 pb-2 text-[11px] font-mono uppercase tracking-wider text-neutral-500 font-semibold">
+            <div className="px-3 pb-2 text-[10px] font-mono uppercase tracking-wider text-neutral-500 font-semibold">
               System
             </div>
           )}
-          <nav className="space-y-1">
+          <nav className="space-y-0.5">
             {systemNavItems.map((item) => (
               <NavButton key={item.id} item={item} />
             ))}
@@ -195,37 +203,38 @@ export function NavigationRail() {
         </div>
       </div>
 
-      {/* Bottom Area: Approval Alert + Collapse Toggle */}
-      <div className="pt-3 border-t border-jarvis-border/60 space-y-2">
-        {/* Pending Approval Warning Capsule */}
+      {/* Dedicated Bottom Rail Footer */}
+      <div className="pt-3 border-t border-white/10 space-y-2 pb-1">
+        {/* Pending Approval Warning Alert */}
         {pendingGatesLength > 0 && sidebarOpen && (
-          <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center gap-2">
+          <div className="p-2.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400 animate-pulse" />
             <div className="min-w-0">
-              <span className="font-semibold">{pendingGatesLength} action pending</span>
-              <p className="text-[11px] text-amber-400/80 truncate">Requires your approval</p>
+              <span className="font-sans font-medium text-xs block text-amber-300">
+                {pendingGatesLength} Gate Pending
+              </span>
             </div>
           </div>
         )}
 
-        {/* Sidebar Collapse Toggle */}
+        {/* Sidebar Collapse Toggle Button */}
         <button
           onClick={toggleSidebar}
-          className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-mono text-neutral-400 hover:text-neutral-200 hover:bg-jarvis-panel transition-colors ${
+          className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-xs font-sans text-neutral-400 hover:text-neutral-200 hover:bg-white/5 transition-colors cursor-pointer ${
             !sidebarOpen ? "justify-center px-1" : ""
           }`}
           title={sidebarOpen ? "Collapse sidebar (Ctrl+B)" : "Expand sidebar (Ctrl+B)"}
         >
           {sidebarOpen ? (
             <>
-              <PanelLeftClose className="w-4 h-4" />
+              <PanelLeftClose className="w-4 h-4 text-neutral-400" />
               <span>Collapse</span>
-              <kbd className="ml-auto text-[10px] bg-jarvis-card px-1 py-0.2 rounded border border-jarvis-border text-neutral-500">
+              <kbd className="ml-auto text-[10px] bg-black/50 px-1.5 py-0.5 rounded border border-white/10 text-neutral-500 font-mono">
                 Ctrl+B
               </kbd>
             </>
           ) : (
-            <PanelLeftOpen className="w-4 h-4" />
+            <PanelLeftOpen className="w-4 h-4 text-neutral-400" />
           )}
         </button>
       </div>

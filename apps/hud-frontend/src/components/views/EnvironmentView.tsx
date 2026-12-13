@@ -39,31 +39,22 @@ export function EnvironmentView() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-jarvis-border/70">
         <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="text-xs font-mono text-jarvis-cyan px-2 py-0.5 rounded bg-jarvis-cyan/10 border border-jarvis-cyan/30 font-semibold">
-              Home Assistant & LAN Matter Hub
-            </span>
-            <span className="text-xs font-mono text-neutral-400">Philips Hue Bridge • Online</span>
-          </div>
           <h2 className="text-xl font-bold text-neutral-100 tracking-tight">
-            Environment & Smart Home Command
+            Environment
           </h2>
-          <p className="text-sm text-neutral-400 mt-0.5">
-            Continuous lighting states, Kelvin color temperature calibration, and physical IoT macros
-          </p>
         </div>
 
         {/* Master Power Toggle */}
         <button
           onClick={handleToggle}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-mono font-bold transition-all shadow-sm ${
+          className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-sans font-medium transition-colors ${
             lighting.is_on
-              ? "bg-jarvis-cyan text-neutral-950 hover:bg-jarvis-cyan/90 shadow-[0_0_12px_rgba(56,189,248,0.3)]"
+              ? "bg-jarvis-cyan text-neutral-950 hover:bg-jarvis-cyan/90"
               : "bg-jarvis-panel text-neutral-400 hover:text-neutral-200 border border-jarvis-border"
           }`}
         >
           <Power className="w-4 h-4" />
-          <span>{lighting.is_on ? "Lighting ON" : "Lighting OFF"}</span>
+          <span>{lighting.is_on ? "Lights On" : "Lights Off"}</span>
         </button>
       </div>
 
@@ -143,9 +134,8 @@ export function EnvironmentView() {
           <div className="flex items-center justify-between border-b border-jarvis-border/60 pb-3">
             <div>
               <h3 className="font-sans font-bold text-sm text-neutral-100">
-                Desk Arc Lightbar Calibration
+                Desk Lightbar
               </h3>
-              <p className="text-xs text-neutral-400 mt-0.5">Entity: light.desk_lightbar (LAN Local)</p>
             </div>
             <div
               className="w-6 h-6 rounded-full border border-neutral-600 shadow-md"

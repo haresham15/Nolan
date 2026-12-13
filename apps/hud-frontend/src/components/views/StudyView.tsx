@@ -61,18 +61,9 @@ export function StudyView() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-jarvis-border/70">
         <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="text-xs font-mono text-jarvis-cyan px-2 py-0.5 rounded bg-jarvis-cyan/10 border border-jarvis-cyan/30 font-semibold">
-              Canvas LMS Integrated
-            </span>
-            <span className="text-xs font-mono text-neutral-400">Autumn Semester 2026</span>
-          </div>
           <h2 className="text-xl font-bold text-neutral-100 tracking-tight">
-            Academic Hub & Dual-Model Split-Brain
+            Study
           </h2>
-          <p className="text-sm text-neutral-400 mt-0.5">
-            Cross-verifies course readings with Gemini Pro factual grounding and ChatGPT analytical thesis
-          </p>
         </div>
 
         {/* Course Switcher Pills */}
@@ -133,7 +124,7 @@ export function StudyView() {
                 className="w-full py-2 rounded-lg bg-jarvis-cyan hover:bg-jarvis-cyan/90 text-neutral-950 font-sans font-semibold text-xs flex items-center justify-center gap-2 transition-colors shadow-sm"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>Re-Synthesize Split-Brain</span>
+                <span>Synthesize Guide</span>
               </button>
 
               {activeAssignment.artifact_path && (
@@ -142,19 +133,19 @@ export function StudyView() {
                   className="w-full py-2 rounded-lg bg-jarvis-surface hover:bg-jarvis-card text-neutral-200 border border-jarvis-border font-sans text-xs flex items-center justify-center gap-2 transition-colors"
                 >
                   <Eye className="w-3.5 h-3.5 text-jarvis-cyan" />
-                  <span>Inspect LAB_3.md Deliverable</span>
+                  <span>View LAB_3.md</span>
                 </button>
               )}
             </div>
           </div>
 
-          {/* Right Column: Split-Brain Synthesis Deck (8 cols) */}
+          {/* Right Column: Split Synthesis Deck (8 cols) */}
           <div className="lg:col-span-8 p-6 rounded-2xl bg-jarvis-panel border border-jarvis-border/80 space-y-5">
             <div className="flex items-center justify-between border-b border-jarvis-border/60 pb-3">
               <div className="flex items-center gap-2">
                 <SplitSquareVertical className="w-4 h-4 text-jarvis-cyan" />
                 <h3 className="font-sans font-bold text-sm text-neutral-200">
-                  Dual-Model Synthesis Verification
+                  Verification
                 </h3>
               </div>
               <button

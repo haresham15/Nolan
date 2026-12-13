@@ -10,6 +10,7 @@ sys.path.insert(0, str(daemon_dir))
 sys.path.insert(0, str(root_dir / "packages" / "contracts" / "python"))
 
 from security import scrubber, sandbox
+from security.secret_scrubber import REDACTION_MARKER
 
 
 def test_secret_scrubber_aws_key():
@@ -17,7 +18,7 @@ def test_secret_scrubber_aws_key():
     scrubbed, count = scrubber.scrub(raw)
     assert count == 1
     assert "AKIAIOSFODNN7EXAMPLE" not in scrubbed
-    assert "__JARVIS_SECRET_REDACTED__" in scrubbed
+    assert REDACTION_MARKER in scrubbed
 
 
 def test_secret_scrubber_openai_key():
@@ -25,7 +26,7 @@ def test_secret_scrubber_openai_key():
     scrubbed, count = scrubber.scrub(raw)
     assert count == 1
     assert "sk-" not in scrubbed
-    assert "__JARVIS_SECRET_REDACTED__" in scrubbed
+    assert REDACTION_MARKER in scrubbed
 
 
 def test_secret_scrubber_env_var():

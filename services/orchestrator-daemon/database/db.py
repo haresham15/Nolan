@@ -1,9 +1,10 @@
 """
-J.A.R.V.I.S. Local Database Persistence (SQLite WAL + Async Offloading)
+N.O.L.A.N. (formerly J.A.R.V.I.S.) Local Database Persistence (SQLite WAL + Async Offloading)
 """
 import asyncio
 import json
 import os
+import shutil
 import sqlite3
 import threading
 import uuid
@@ -11,7 +12,23 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, TypeVar
 
-DB_PATH = os.getenv("JARVIS_DB_PATH", str(Path(__file__).parent.parent / "jarvis_local.db"))
+from .vector_memory import deserialize_embedding, embed_text, rank_semantic_memories, serialize_embedding
+
+_BASE_DIR = Path(__file__).parent.parent
+_LEGACY_DB_PATH = _BASE_DIR / "jarvis_local.db"
+_DEFAULT_DB_PATH = _BASE_DIR / "nolan_local.db"
+
+
+def resolve_db_path() -> str:
+    explicit = os.getenv("NOLAN_DB_PATH") or os.getenv("JARVIS_DB_PATH")
+    if explicit:
+        return explicit
+    if not _DEFAULT_DB_PATH.exists() and _LEGACY_DB_PATH.exists():
+        shutil.copy2(_LEGACY_DB_PATH, _DEFAULT_DB_PATH)
+    return str(_DEFAULT_DB_PATH)
+
+
+DB_PATH = resolve_db_path()
 SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 
 T = TypeVar("T")
@@ -41,6 +58,12 @@ class LocalDatabase:
                 with open(SCHEMA_PATH, "r", encoding="utf-8") as f:
                     conn.executescript(f.read())
 
+            self._ensure_column(conn, "subagent_tasks", "worker_node", "TEXT NOT NULL DEFAULT 'LOCAL_PC'")
+            self._ensure_column(conn, "subagent_tasks", "cost_usd_saved", "REAL NOT NULL DEFAULT 0.0")
+            self._ensure_column(conn, "token_usage_ledger", "worker_node", "TEXT NOT NULL DEFAULT 'LOCAL_PC'")
+            self._ensure_column(conn, "token_usage_ledger", "cost_usd_saved", "REAL NOT NULL DEFAULT 0.0")
+            self._ensure_column(conn, "episodic_memories", "embedding_json", "TEXT")
+
             count = conn.execute("SELECT count(*) as cnt FROM episodic_memories").fetchone()["cnt"]
             if count == 0:
                 defaults = [
@@ -50,9 +73,10 @@ class LocalDatabase:
                     ("PERSONAL", "Prefers composed, articulate British wit with situational brevity.", 1.0),
                 ]
                 for ns, fact, conf in defaults:
+                    emb = serialize_embedding(embed_text(fact))
                     conn.execute(
-                        "INSERT INTO episodic_memories (id, namespace, fact_text, confidence_score) VALUES (?, ?, ?, ?)",
-                        (str(uuid.uuid4()), ns, fact, conf),
+                        "INSERT INTO episodic_memories (id, namespace, fact_text, embedding_json, confidence_score) VALUES (?, ?, ?, ?, ?)",
+                        (str(uuid.uuid4()), ns, fact, emb, conf),
                     )
 
             dag_count = conn.execute("SELECT count(*) as cnt FROM dag_executions").fetchone()["cnt"]
@@ -85,6 +109,12 @@ class LocalDatabase:
                         (sd["id"], json.dumps({"prompt": sd["prompt"]}), json.dumps(sd["dag"]), sd["status"], sd["time_ms"]),
                     )
             conn.commit()
+
+    @staticmethod
+    def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
+        cols = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        if column not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
     # --- Messages & DAG History ---
 
@@ -145,13 +175,51 @@ class LocalDatabase:
 
     def add_episodic_memory(self, namespace: str, fact_text: str, confidence: float = 1.0) -> str:
         mem_id = str(uuid.uuid4())
+        emb_json = serialize_embedding(embed_text(fact_text))
         with self._write_lock, self._get_connection() as conn:
             conn.execute(
-                "INSERT INTO episodic_memories (id, namespace, fact_text, confidence_score) VALUES (?, ?, ?, ?)",
-                (mem_id, namespace.upper(), fact_text, confidence),
+                "INSERT INTO episodic_memories (id, namespace, fact_text, embedding_json, confidence_score) VALUES (?, ?, ?, ?, ?)",
+                (mem_id, namespace.upper(), fact_text, emb_json, confidence),
             )
             conn.commit()
         return mem_id
+
+    def search_episodic_memories(
+        self,
+        query: str,
+        namespace: Optional[str] = None,
+        top_k: int = 5,
+    ) -> Dict[str, Any]:
+        with self._get_connection() as conn:
+            sql = "SELECT id, namespace, fact_text, embedding_json, confidence_score, updated_at FROM episodic_memories"
+            params: List[Any] = []
+            if namespace and namespace != "ALL":
+                sql += " WHERE namespace = ?"
+                params.append(namespace.upper())
+            rows = conn.execute(sql, params).fetchall()
+
+        prepared: List[Dict[str, Any]] = []
+        missing_ids: List[tuple[str, str]] = []
+        for r in rows:
+            emb = deserialize_embedding(r["embedding_json"])
+            if emb is None:
+                emb = embed_text(r["fact_text"])
+                missing_ids.append((serialize_embedding(emb), r["id"]))
+            prepared.append(
+                {
+                    "id": r["id"],
+                    "namespace": r["namespace"],
+                    "fact_text": r["fact_text"],
+                    "confidence_score": r["confidence_score"],
+                    "updated_at": r["updated_at"],
+                    "embedding": emb,
+                }
+            )
+        if missing_ids:
+            with self._write_lock, self._get_connection() as conn:
+                conn.executemany("UPDATE episodic_memories SET embedding_json = ? WHERE id = ?", missing_ids)
+                conn.commit()
+        return rank_semantic_memories(query=query, rows=prepared, top_k=top_k)
 
     def list_episodic_memories(self, namespace: Optional[str] = None, query: Optional[str] = None) -> List[Dict[str, Any]]:
         with self._get_connection() as conn:
@@ -551,15 +619,27 @@ class LocalDatabase:
         tokens_out: int = 0,
         cache_hit: bool = False,
         tokens_saved: int = 0,
+        worker_node: str = "LOCAL_PC",
+        cost_usd_saved: float = 0.0,
     ) -> str:
         tid = str(uuid.uuid4())
         with self._write_lock, self._get_connection() as conn:
             conn.execute(
                 """
-                INSERT INTO token_usage_ledger (id, source, model_target, tokens_in, tokens_out, cache_hit, tokens_saved)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO token_usage_ledger (id, source, model_target, worker_node, tokens_in, tokens_out, cache_hit, tokens_saved, cost_usd_saved)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (tid, source, model_target, int(tokens_in), int(tokens_out), 1 if cache_hit else 0, int(tokens_saved)),
+                (
+                    tid,
+                    source,
+                    model_target,
+                    worker_node,
+                    int(tokens_in),
+                    int(tokens_out),
+                    1 if cache_hit else 0,
+                    int(tokens_saved),
+                    float(cost_usd_saved),
+                ),
             )
             conn.commit()
         return tid
@@ -577,13 +657,18 @@ class LocalDatabase:
                 """
                 SELECT COALESCE(SUM(tokens_in + tokens_out), 0) as used,
                        COALESCE(SUM(cache_hit), 0) as hits,
-                       COALESCE(SUM(tokens_saved), 0) as saved
+                       COALESCE(SUM(tokens_saved), 0) as saved,
+                       COALESCE(SUM(cost_usd_saved), 0.0) as usd_saved,
+                       COALESCE(SUM(CASE WHEN worker_node = 'HOMELAB_QWEN' THEN tokens_in + tokens_out ELSE 0 END), 0) as homelab_used
                 FROM token_usage_ledger
                 WHERE created_at >= datetime('now', '-24 hours')
                 """
             ).fetchone()
             hourly_used = int(hr["used"]) if hr else 0
             daily_used = int(day["used"]) if day else 0
+            homelab_used = int(day["homelab_used"]) if day else 0
+            total_plus_saved = daily_used + (int(day["saved"]) if day else 0)
+            offload_ratio = round((homelab_used / total_plus_saved) * 100.0, 1) if total_plus_saved > 0 else 0.0
             calls_placed = self.count_recent_outbound_calls(60)
             return {
                 "hourly_tokens_used": hourly_used,
@@ -592,6 +677,9 @@ class LocalDatabase:
                 "daily_token_limit": daily_limit,
                 "cache_hits_today": int(day["hits"]) if day else 0,
                 "tokens_saved_estimate": int(day["saved"]) if day else 0,
+                "homelab_tokens_used": homelab_used,
+                "local_offload_ratio_pct": offload_ratio,
+                "cost_usd_saved_today": round(float(day["usd_saved"]) if day else 0.0, 4),
                 "hourly_calls_placed": calls_placed,
                 "hourly_call_limit": hourly_call_limit,
                 "degraded_mode": hourly_used >= hourly_limit or daily_used >= daily_limit,

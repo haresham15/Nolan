@@ -51,30 +51,42 @@ export function MemoryView() {
   const [memories, setMemories] = useState<EpisodicMemory[]>(DEFAULT_EPISODIC_MEMORIES);
   const [namespaceFilter, setNamespaceFilter] = useState("ALL");
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchLatencyMs, setSearchLatencyMs] = useState<number | null>(null);
   const [newNamespace, setNewNamespace] = useState("PERSONAL");
   const [newFactText, setNewFactText] = useState("");
   const [isAdding, setIsAdding] = useState(false);
 
-  const fetchMemories = () => {
-    fetch("http://127.0.0.1:8420/api/v1/memory/episodic")
+  const fetchMemories = (query = "", ns = "ALL") => {
+    const trimmed = query.trim();
+    const url = trimmed
+      ? `http://127.0.0.1:8420/api/v1/memories/search?q=${encodeURIComponent(trimmed)}&namespace=${encodeURIComponent(ns)}&top_k=15`
+      : `http://127.0.0.1:8420/api/v1/memories${ns !== "ALL" ? `?namespace=${encodeURIComponent(ns)}` : ""}`;
+    fetch(url)
       .then((r) => r.json())
       .then((data) => {
-        if (data.memories && data.memories.length > 0) {
+        if (Array.isArray(data)) {
+          setMemories(data);
+          setSearchLatencyMs(null);
+        } else if (Array.isArray(data.results)) {
+          setMemories(data.results);
+          setSearchLatencyMs(typeof data.latency_ms === "number" ? data.latency_ms : null);
+        } else if (Array.isArray(data.memories)) {
           setMemories(data.memories);
+          setSearchLatencyMs(null);
         }
       })
-      .catch((e) => console.warn("Daemon offline; displaying cached episodic memories"));
+      .catch(() => console.warn("Daemon offline; displaying cached episodic memories"));
   };
 
   useEffect(() => {
-    fetchMemories();
-  }, []);
+    fetchMemories(searchQuery, namespaceFilter);
+  }, [searchQuery, namespaceFilter]);
 
   const handleAddMemory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newFactText.trim()) return;
     try {
-      const res = await fetch("http://127.0.0.1:8420/api/v1/memory/episodic", {
+      const res = await fetch("http://127.0.0.1:8420/api/v1/memories", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -86,7 +98,7 @@ export function MemoryView() {
       if (res.ok) {
         setNewFactText("");
         setIsAdding(false);
-        fetchMemories();
+        fetchMemories(searchQuery, namespaceFilter);
       }
     } catch (e) {
       console.error("Failed to add memory:", e);
@@ -95,7 +107,7 @@ export function MemoryView() {
 
   const handleDelete = async (id: string) => {
     try {
-      const res = await fetch(`http://127.0.0.1:8420/api/v1/memory/episodic/${id}`, {
+      const res = await fetch(`http://127.0.0.1:8420/api/v1/memories/${id}`, {
         method: "DELETE",
       });
       if (res.ok) {
@@ -120,34 +132,30 @@ export function MemoryView() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-jarvis-border/70">
         <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="text-xs font-mono text-jarvis-cyan px-2 py-0.5 rounded bg-jarvis-cyan/10 border border-jarvis-cyan/30 font-semibold">
-              SQLite / PostgreSQL 16 Persistence
-            </span>
-            <span className="text-xs font-mono text-neutral-400">Long-Term Episodic Memory</span>
-          </div>
           <h2 className="text-xl font-bold text-neutral-100 tracking-tight">
-            Episodic Memory Vault
+            Memory
           </h2>
-          <p className="text-sm text-neutral-400 mt-0.5">
-            Facts, learned user preferences, and contextual guidelines injected into prompt assemblies
-          </p>
+          {searchLatencyMs !== null && (
+            <span className="text-[11px] font-mono text-jarvis-cyan">
+              Semantic vector recall: {searchLatencyMs}ms
+            </span>
+          )}
         </div>
 
         <button
           onClick={() => setIsAdding(!isAdding)}
-          className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-jarvis-cyan hover:bg-jarvis-cyan/90 text-neutral-950 font-sans font-semibold text-xs shadow-sm transition-colors"
+          className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-jarvis-cyan hover:bg-jarvis-cyan/90 text-neutral-950 font-sans font-semibold text-xs transition-colors"
         >
           <Plus className="w-3.5 h-3.5" />
-          <span>Add memory</span>
+          <span>Add Memory</span>
         </button>
       </div>
 
       {/* Add Memory Drawer */}
       {isAdding && (
-        <form onSubmit={handleAddMemory} className="p-5 rounded-2xl bg-jarvis-panel border border-jarvis-cyan/50 space-y-3">
-          <h3 className="text-xs font-mono uppercase tracking-wider text-jarvis-cyan font-bold">
-            Ingest New Episodic Fact
+        <form onSubmit={handleAddMemory} className="p-4 rounded-xl bg-jarvis-panel border border-jarvis-border space-y-3">
+          <h3 className="text-xs font-semibold text-neutral-200">
+            New Memory
           </h3>
           <div className="flex gap-3">
             <select

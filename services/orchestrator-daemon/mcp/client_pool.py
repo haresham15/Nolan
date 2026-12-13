@@ -22,6 +22,7 @@ from mcp_bridges import (
     DevToolsMcpBridge,
     WorkspaceMcpBridge,
     CreativeMediaMcpBridge,
+    TempoMcpBridge,
     gemini_mcp_adapter,
     claude_mcp_adapter,
     chatgpt_mcp_adapter,
@@ -48,6 +49,7 @@ class McpClientPool:
             "devtools": DevToolsMcpBridge(),
             "workspace": WorkspaceMcpBridge(),
             "creative_media": CreativeMediaMcpBridge(),
+            "tempo": TempoMcpBridge(),
             "gemini_adapter": gemini_mcp_adapter,
             "claude_adapter": claude_mcp_adapter,
             "chatgpt_adapter": chatgpt_mcp_adapter,
@@ -57,7 +59,7 @@ class McpClientPool:
             "mcp-antigravity": McpServerInfo(
                 "mcp-antigravity",
                 bridge_instance=self.bridges["gemini_adapter"],
-                tools=["read_file", "edit_file", "agy_cli_exec", "gemini_argon_plan", "gemini_flash_polish"]
+                tools=["read_file", "edit_file", "agy_cli_exec", "gemini_argon_plan", "gemini_flash_polish", "gemini_chat"]
             ),
             "mcp-claude-code": McpServerInfo(
                 "mcp-claude-code",
@@ -103,7 +105,20 @@ class McpClientPool:
             "mcp-creative-media": McpServerInfo(
                 "mcp-creative-media",
                 bridge_instance=self.bridges["creative_media"],
-                tools=["davinci_render_status", "spotify_control", "switch_audio_device", "list_audio_devices"]
+                tools=[
+                    "davinci_render_status",
+                    "spotify_control",
+                    "switch_audio_device",
+                    "list_audio_devices",
+                    "dispatch_ffmpeg_proxy",
+                    "scaffold_davinci_project",
+                    "syntinuum_guest_outreach",
+                ],
+            ),
+            "mcp-tempo": McpServerInfo(
+                "mcp-tempo",
+                bridge_instance=self.bridges["tempo"],
+                tools=["list_tasks", "upsert_task", "start_focus_session", "complete_task"],
             ),
         }
 

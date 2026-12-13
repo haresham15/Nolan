@@ -21,65 +21,71 @@ export function SettingsView() {
   const [activeWindowBiasing, setActiveWindowBiasing] = useState(true);
 
   const credentials = [
-    { key: "GEMINI_API_KEY", label: "Google Gemini 4 Argon / Pro", status: "CONFIGURED" },
-    { key: "ANTHROPIC_API_KEY", label: "Claude Code CLI Bridge (agy/CLI)", status: "CONFIGURED" },
-    { key: "WISPR_FLOW_API_KEY", label: "Wispr Flow Context-Aware STT", status: "CONFIGURED (LOCAL DUAL-MODE)" },
-    { key: "HOME_ASSISTANT_TOKEN", label: "Home Assistant & Matter Hub", status: "CONFIGURED" },
-    { key: "CANVAS_API_TOKEN", label: "Canvas LMS University Connector", status: "CONFIGURED" },
-    { key: "SIRI_HMAC_SECRET", label: "iOS Siri Shortcuts HMAC-SHA256", status: "CONFIGURED" },
+    { key: "GEMINI_API_KEY", label: "Google Gemini", status: "Configured" },
+    { key: "ANTHROPIC_API_KEY", label: "Anthropic Claude", status: "Configured" },
+    { key: "WISPR_FLOW_API_KEY", label: "Wispr Flow STT", status: "Configured" },
+    { key: "HOME_ASSISTANT_TOKEN", label: "Home Assistant", status: "Configured" },
+    { key: "CANVAS_API_TOKEN", label: "Canvas LMS", status: "Configured" },
+    { key: "SIRI_HMAC_SECRET", label: "Siri Shortcuts Secret", status: "Configured" },
   ];
 
   const shortcuts = [
-    { key: "Ctrl + K / Win + J", desc: "Open global command palette" },
+    { key: "Ctrl + K", desc: "Open command palette" },
     { key: "Ctrl + B", desc: "Toggle navigation sidebar" },
-    { key: "Ctrl + I", desc: "Toggle execution inspector panel" },
-    { key: "Enter", desc: "Submit command in composer" },
-    { key: "Shift + Enter", desc: "Insert line break in composer" },
-    { key: "Esc", desc: "Close modal / Emergency abort execution" },
+    { key: "Ctrl + I", desc: "Toggle inspector panel" },
+    { key: "Enter", desc: "Submit command" },
+    { key: "Shift + Enter", desc: "Insert line break" },
+    { key: "Esc", desc: "Close modal / Abort execution" },
   ];
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto pb-12 font-sans select-none">
       {/* Header */}
       <div className="pb-4 border-b border-jarvis-border/70">
-        <div className="flex items-center gap-2 mb-1">
-          <span className="text-xs font-mono text-jarvis-cyan px-2 py-0.5 rounded bg-jarvis-cyan/10 border border-jarvis-cyan/30 font-semibold">
-            Windows 11 DPAPI Encrypted
-          </span>
-          <span className="text-xs font-mono text-neutral-400">Security & Configuration</span>
-        </div>
         <h2 className="text-xl font-bold text-neutral-100 tracking-tight">
-          Settings, Persona & Security Policy
+          Settings
         </h2>
-        <p className="text-sm text-neutral-400 mt-0.5">
-          Configure Nolan's conversational persona, voice engine, keyboard shortcuts, and hardware guardrails
-        </p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Left: Persona Engine & Voice */}
         <div className="space-y-6">
-          {/* Persona Card */}
+          {/* Gemini Web Commercial Route Card */}
           <div className="p-6 rounded-2xl bg-jarvis-panel border border-jarvis-border/80 space-y-4">
-            <div className="flex items-center gap-2 text-sm font-bold text-neutral-100">
-              <Cpu className="w-4 h-4 text-jarvis-cyan" />
-              <span>Persona & Verbal Delivery Engine</span>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-bold text-neutral-100">
+                <Shield className="w-4 h-4 text-jarvis-cyan" />
+                <span>Gemini Commercial Web Route</span>
+              </div>
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                $0 API Cost • Consumer Plan
+              </span>
             </div>
 
-            <div className="space-y-2">
-              <label className="text-xs font-mono text-neutral-400">Persona Profile</label>
-              <select
-                value={personaStyle}
-                onChange={(e) => setPersonaStyle(e.target.value)}
-                className="w-full bg-jarvis-surface border border-jarvis-border rounded-lg px-3 py-2 text-xs font-mono text-neutral-200 focus:outline-none focus:border-jarvis-cyan"
+            <p className="text-xs text-neutral-400 leading-relaxed">
+              Routes deep live brainstorming through your logged-in Google Account / Gemini Advanced web session via persistent CDP profile.
+            </p>
+
+            <div className="p-3 rounded-xl bg-jarvis-surface border border-jarvis-border/60 flex items-center justify-between">
+              <div>
+                <h5 className="text-xs font-semibold text-neutral-200">Google Session Profile</h5>
+                <span className="text-[10px] font-mono text-neutral-500">
+                  %LOCALAPPDATA%\JarvisGeminiProfile
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await fetch("http://127.0.0.1:8420/api/v1/voice/gemini_web/auth", { method: "POST" });
+                  } catch (e) {
+                    console.error("Auth window trigger error:", e);
+                  }
+                }}
+                className="px-3 py-1.5 rounded-lg bg-jarvis-cyan hover:bg-jarvis-cyan/90 text-neutral-950 font-semibold text-xs transition-colors cursor-pointer"
               >
-                <option value="BRITISH_WIT">British Wit & Situational Brevity (Default)</option>
-                <option value="TECHNICAL_EXCISE">Concise Technical Executive (Minimal Speech)</option>
-                <option value="ACADEMIC_PEER">Academic Researcher & Peer Reviewer</option>
-              </select>
-              <p className="text-[11px] font-sans text-neutral-400 leading-relaxed pt-1">
-                Nolan maintains situational awareness, delivering dry wit during routine status checks and rigorous precision during complex software builds for Nunu.
-              </p>
+                Open Gemini Window
+              </button>
             </div>
           </div>
 
@@ -87,17 +93,17 @@ export function SettingsView() {
           <div className="p-6 rounded-2xl bg-jarvis-panel border border-jarvis-border/80 space-y-4">
             <div className="flex items-center gap-2 text-sm font-bold text-neutral-100">
               <Mic className="w-4 h-4 text-jarvis-cyan" />
-              <span>Speech-to-Text & Context Biasing</span>
+              <span>Speech &amp; Dictation</span>
             </div>
 
             <div className="space-y-3">
               <div className="flex items-center justify-between p-3 rounded-xl bg-jarvis-surface border border-jarvis-border/60">
                 <div>
-                  <h4 className="text-xs font-bold text-neutral-200">Active Dictation Engine</h4>
-                  <p className="text-[11px] font-mono text-neutral-400">
+                  <h4 className="text-xs font-semibold text-neutral-200">Engine</h4>
+                  <p className="text-[11px] text-neutral-400">
                     {sttEngine === "WISPR_FLOW"
-                      ? "Wispr Flow (Speech Auto-Editing Active)"
-                      : "Faster-Whisper (Local Fallback)"}
+                      ? "Wispr Flow"
+                      : "Faster-Whisper"}
                   </p>
                 </div>
                 <button
@@ -112,9 +118,9 @@ export function SettingsView() {
 
               <div className="flex items-center justify-between p-3 rounded-xl bg-jarvis-surface border border-jarvis-border/60">
                 <div>
-                  <h4 className="text-xs font-bold text-neutral-200">Active Window Context Biasing</h4>
+                  <h4 className="text-xs font-semibold text-neutral-200">Window Context Biasing</h4>
                   <p className="text-[11px] text-neutral-400">
-                    Injects IDE/browser titles into STT prompt for vocabulary accuracy
+                    Injects active window title into dictation prompt
                   </p>
                 </div>
                 <button
@@ -125,7 +131,7 @@ export function SettingsView() {
                       : "bg-neutral-800 text-neutral-400"
                   }`}
                 >
-                  {activeWindowBiasing ? "ENABLED" : "DISABLED"}
+                  {activeWindowBiasing ? "Enabled" : "Disabled"}
                 </button>
               </div>
             </div>
@@ -139,9 +145,9 @@ export function SettingsView() {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-sm font-bold text-neutral-100">
                 <KeyRound className="w-4 h-4 text-emerald-400" />
-                <span>Windows DPAPI Credential Vault</span>
+                <span>Credentials</span>
               </div>
-              <span className="text-[10px] font-mono text-emerald-400 font-bold">100% Redacted</span>
+              <span className="text-[10px] font-mono text-emerald-400 font-medium">Encrypted</span>
             </div>
 
             <div className="space-y-2">
@@ -154,7 +160,7 @@ export function SettingsView() {
                     <h5 className="font-sans font-semibold text-neutral-200">{cred.label}</h5>
                     <span className="text-[10px] font-mono text-neutral-500">{cred.key}</span>
                   </div>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-bold">
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
                     {cred.status}
                   </span>
                 </div>
@@ -166,7 +172,7 @@ export function SettingsView() {
           <div className="p-6 rounded-2xl bg-jarvis-panel border border-jarvis-border/80 space-y-4">
             <div className="flex items-center gap-2 text-sm font-bold text-neutral-100">
               <Keyboard className="w-4 h-4 text-jarvis-cyan" />
-              <span>Keyboard Navigation Shortcuts</span>
+              <span>Shortcuts</span>
             </div>
 
             <div className="space-y-2">

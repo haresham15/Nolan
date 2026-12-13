@@ -64,68 +64,68 @@ export function CommandView() {
     switch (commandState) {
       case "classifying":
         return (
-          <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-jarvis-panel border border-jarvis-border text-xs font-mono text-jarvis-cyan animate-pulse">
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            <span>Hydrogen: Classifying intent & triage (&lt;80ms)...</span>
+          <div className="flex items-center gap-2 px-2.5 py-1 rounded-full bg-jarvis-panel border border-jarvis-border text-xs text-neutral-300">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-jarvis-cyan" />
+            <span>Classifying intent...</span>
           </div>
         );
       case "planning":
         return (
-          <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-jarvis-panel border border-jarvis-border text-xs font-mono text-jarvis-gold animate-pulse">
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            <span>Argon: Synthesizing multi-agent DAG task graph...</span>
+          <div className="flex items-center gap-2 px-2.5 py-1 rounded-full bg-jarvis-panel border border-jarvis-border text-xs text-neutral-300">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
+            <span>Planning tasks...</span>
           </div>
         );
       case "executing":
         return (
-          <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-jarvis-panel border border-jarvis-cyan/40 text-xs font-mono text-jarvis-cyan">
+          <div className="flex items-center gap-2 px-2.5 py-1 rounded-full bg-jarvis-panel border border-jarvis-cyan/40 text-xs text-neutral-200">
             <Loader2 className="w-3.5 h-3.5 animate-spin text-jarvis-cyan" />
-            <span>Executing subagent nodes across MCP bridges...</span>
+            <span>Executing...</span>
             <button
               onClick={() => {
                 setInspectorOpen(true);
                 setInspectorTab("plan");
               }}
-              className="ml-2 underline hover:text-white"
+              className="ml-1 text-xs text-jarvis-cyan hover:underline"
             >
-              Inspect DAG →
+              Inspect
             </button>
           </div>
         );
       case "waiting_approval":
         return (
-          <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-xs font-mono text-amber-300">
+          <div className="flex items-center gap-2 px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-xs text-amber-300">
             <ShieldAlert className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
-            <span>Waiting for authorization</span>
+            <span>Authorization required</span>
             {pendingGates.length > 0 && (
               <button
                 onClick={() => setApprovalModalGate(pendingGates[0])}
-                className="ml-2 px-2 py-0.5 rounded bg-amber-400 text-neutral-950 font-bold hover:bg-amber-300"
+                className="ml-1 px-2 py-0.5 rounded bg-amber-400 text-neutral-950 font-semibold hover:bg-amber-300 text-xs"
               >
-                Review Gate
+                Review
               </button>
             )}
           </div>
         );
       case "completed":
         return (
-          <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-xs font-mono text-emerald-400">
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-400">
             <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>Completed nominal</span>
+            <span>Completed</span>
           </div>
         );
       case "failed":
         return (
-          <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-500/10 border border-red-500/30 text-xs font-mono text-red-400">
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-red-500/10 border border-red-500/30 text-xs text-red-400">
             <AlertCircle className="w-3.5 h-3.5" />
-            <span>Execution halted / aborted</span>
+            <span>Halted</span>
           </div>
         );
       default:
         return (
-          <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-jarvis-panel border border-jarvis-border/60 text-xs font-mono text-neutral-400">
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-jarvis-panel border border-jarvis-border/60 text-xs text-neutral-400">
             <span className="w-2 h-2 rounded-full bg-emerald-400" />
-            <span>Ready for instruction</span>
+            <span>Ready</span>
           </div>
         );
     }
@@ -137,7 +137,7 @@ export function CommandView() {
       <div className="flex items-center justify-between pb-3 border-b border-jarvis-border/60 mb-3 shrink-0">
         <div className="flex items-center gap-3">
           <span className="font-sans font-bold text-sm text-neutral-200">
-            Command Stream
+            Command
           </span>
           {renderStateBadge()}
         </div>
@@ -148,7 +148,7 @@ export function CommandView() {
               setInspectorOpen(true);
               setInspectorTab("plan");
             }}
-            className="flex items-center gap-1.5 text-xs font-mono text-jarvis-cyan hover:underline"
+            className="flex items-center gap-1.5 text-xs text-jarvis-cyan hover:underline"
           >
             <span>Inspect Plan</span>
             <PanelRightOpen className="w-3.5 h-3.5" />
@@ -203,13 +203,13 @@ export function CommandView() {
                 }`}
               >
                 {/* Meta header */}
-                <div className="flex items-center justify-between gap-4 mb-1.5 text-xs font-mono text-neutral-400 select-none">
+                <div className="flex items-center justify-between gap-4 mb-1 text-xs text-neutral-400 select-none">
                   <div className="flex items-center gap-2">
-                    <span className="font-semibold text-neutral-300">
-                      {isUser ? "Nunu" : isSubagent ? "Subagent Node" : "Nolan"}
+                    <span className="font-medium text-neutral-300">
+                      {isUser ? "You" : isSubagent ? "Subagent" : "Nolan"}
                     </span>
                     {msg.modelBadge && (
-                      <span className="text-[10px] px-1.5 py-0.2 rounded bg-jarvis-cyan/10 text-jarvis-cyan border border-jarvis-cyan/30">
+                      <span className="text-[10px] px-1.5 py-0.2 rounded bg-white/5 text-neutral-400 border border-white/10">
                         {msg.modelBadge}
                       </span>
                     )}

@@ -101,18 +101,18 @@ export function FilePreviewModal() {
             <button
               onClick={handleAskArgon}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-jarvis-cyan/10 hover:bg-jarvis-cyan/20 text-jarvis-cyan border border-jarvis-cyan/30 text-xs font-mono transition-colors"
-              title="Send to Gemini 4 Argon for Architecture Analysis"
+              title="Explain architectural implementation"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span>{askStatus || "Ask Argon"}</span>
+              <span>{askStatus || "Explain"}</span>
             </button>
             <button
               onClick={handlePatchFlash}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-xs font-mono transition-colors"
-              title="Dispatch to Gemini Flash on Antigravity for Micro-Editing"
+              title="Review code"
             >
               <Terminal className="w-3.5 h-3.5" />
-              <span>agy Flash Edit</span>
+              <span>Review</span>
             </button>
             <button
               onClick={handleCopy}

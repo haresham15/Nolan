@@ -5,6 +5,7 @@ git dirty state tracking, academic Canvas course models, and IoT zone definition
 """
 from pathlib import Path
 import os
+import json
 import subprocess
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timezone
@@ -438,6 +439,194 @@ class WorkspaceService:
                 ],
             },
         ]
+
+
+    def _analyze_project_dir(self, p: Path) -> Dict[str, Any]:
+        """Analyzes a project directory for git branch, dirty status, tech stack, and metadata."""
+        is_active = str(p.resolve()).lower() == str(self.root_dir.resolve()).lower()
+        branch = "none"
+        is_dirty = False
+        git_dir = p / ".git"
+
+        if git_dir.exists():
+            # Fast path: read .git/HEAD directly without spawning process (0ms)
+            try:
+                head_file = git_dir / "HEAD" if git_dir.is_dir() else None
+                if head_file and head_file.exists():
+                    txt = head_file.read_text(encoding="utf-8", errors="ignore").strip()
+                    if txt.startswith("ref: refs/heads/"):
+                        branch = txt[16:]
+                    elif txt:
+                        branch = txt[:7]
+            except Exception:
+                pass
+
+            # Quick dirty status check
+            if is_active:
+                try:
+                    s_proc = subprocess.run(
+                        ["git", "status", "--porcelain"],
+                        cwd=str(p),
+                        capture_output=True,
+                        text=True,
+                        timeout=1,
+                    )
+                    is_dirty = bool(s_proc.stdout.strip())
+                except Exception:
+                    pass
+
+        # Detect primary framework / tech stack
+        stack_tags = []
+        if (p / "package.json").exists():
+            try:
+                pkg_data = json.loads((p / "package.json").read_text(encoding="utf-8"))
+                deps = {**pkg_data.get("dependencies", {}), **pkg_data.get("devDependencies", {})}
+                if "next" in deps:
+                    stack_tags.append("Next.js")
+                elif "react" in deps:
+                    stack_tags.append("React")
+                elif "vue" in deps or "nuxt" in deps:
+                    stack_tags.append("Vue")
+                else:
+                    stack_tags.append("Node.js")
+                if "typescript" in deps or (p / "tsconfig.json").exists():
+                    stack_tags.append("TypeScript")
+            except Exception:
+                stack_tags.append("JavaScript")
+
+        if (p / "pyproject.toml").exists() or (p / "requirements.txt").exists() or any(p.glob("*.py")):
+            if (p / "main.py").exists() or (p / "app.py").exists():
+                stack_tags.append("Python/FastAPI")
+            else:
+                stack_tags.append("Python")
+
+        if (p / "Cargo.toml").exists():
+            stack_tags.append("Rust")
+
+        if not stack_tags:
+            stack_tags.append("Code")
+
+        # Extract description
+        description = ""
+        if (p / "package.json").exists():
+            try:
+                pkg = json.loads((p / "package.json").read_text(encoding="utf-8"))
+                description = pkg.get("description", "")
+            except Exception:
+                pass
+
+        if not description and (p / "README.md").exists():
+            try:
+                for line in (p / "README.md").read_text(encoding="utf-8").splitlines():
+                    cleaned = line.strip("# \t*")
+                    if cleaned and not cleaned.startswith("[") and len(cleaned) > 10:
+                        description = cleaned
+                        break
+            except Exception:
+                pass
+
+        if not description:
+            description = f"Antigravity workspace ({' • '.join(stack_tags)})"
+
+        stat = p.stat()
+        mtime_iso = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
+
+        return {
+            "id": p.name.lower().replace(" ", "-"),
+            "name": p.name,
+            "path": str(p),
+            "branch": branch,
+            "is_dirty": is_dirty,
+            "is_active": is_active,
+            "tech_stack": stack_tags,
+            "tech_stack_display": " / ".join(stack_tags),
+            "description": description,
+            "last_modified": mtime_iso,
+            "last_modified_ts": stat.st_mtime,
+        }
+
+    def list_antigravity_projects(self) -> List[Dict[str, Any]]:
+        """
+        Scans real projects in CS_Projects directory and registered in ~/.gemini/projects.json.
+        """
+        import concurrent.futures
+
+        projects_dir = self.root_dir.parent  # CS_Projects folder
+        dirs_to_scan = []
+        seen_paths = set()
+
+        # 1. Projects in parent directory (CS_Projects)
+        if projects_dir.exists() and projects_dir.is_dir():
+            for p in sorted(projects_dir.iterdir(), key=lambda x: x.name.lower()):
+                if p.is_dir() and not p.name.startswith("."):
+                    dirs_to_scan.append(p)
+                    seen_paths.add(str(p.resolve()).lower())
+
+        # 2. Check ~/.gemini/projects.json for any extra projects registered in Antigravity
+        gemini_proj_file = Path.home() / ".gemini" / "projects.json"
+        if gemini_proj_file.exists():
+            try:
+                data = json.loads(gemini_proj_file.read_text(encoding="utf-8"))
+                for path_str in data.get("projects", {}).keys():
+                    p = Path(path_str)
+                    if p.exists() and p.is_dir() and str(p.resolve()).lower() not in seen_paths:
+                        dirs_to_scan.append(p)
+                        seen_paths.add(str(p.resolve()).lower())
+            except Exception:
+                pass
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
+            discovered = list(executor.map(self._analyze_project_dir, dirs_to_scan))
+
+        # Sort: active project first, then by last modified descending
+        discovered.sort(key=lambda x: (not x["is_active"], -x["last_modified_ts"]))
+        return discovered
+
+    def set_active_workspace(self, target_path: str) -> Dict[str, Any]:
+        """Switches active workspace root for the file tree and git diffs."""
+        candidate = Path(target_path).resolve()
+        if not candidate.exists() or not candidate.is_dir():
+            raise FileNotFoundError(f"Project directory not found: {target_path}")
+        self.root_dir = candidate
+        return {
+            "success": True,
+            "active_path": str(self.root_dir),
+            "project_name": self.root_dir.name,
+            "status_map": self.get_git_status_map(),
+        }
+
+    def open_in_antigravity(self, target_path: str) -> Dict[str, Any]:
+        """Launches Antigravity App or CLI on target project."""
+        p = Path(target_path).resolve()
+        if not p.exists():
+            raise FileNotFoundError(f"Project path does not exist: {target_path}")
+        try:
+            # Try launching agy CLI or opening directory
+            subprocess.Popen(
+                ["cmd.exe", "/c", "start", "", str(p)],
+                creationflags=0x08000000 if os.name == "nt" else 0,
+            )
+            return {"success": True, "launched": str(p)}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    def get_registered_repo_fleet(self) -> List[Dict[str, Any]]:
+        """Maps N.O.L.A.N. v3.0 core repositories to local paths and SKILL.md playbooks."""
+        projects_dir = self.root_dir.parent
+        catalog = [
+            {"id": "apexis", "name": "Apexis", "skill": "github-pr-triage", "domain": "dev"},
+            {"id": "hareshmurugesan", "name": "hareshmurugesan.com", "skill": "github-pr-triage", "domain": "dev"},
+            {"id": "osu-tamil-sangam", "name": "OSU Tamil Sangam", "skill": "tamil-sangam-release", "domain": "dev"},
+            {"id": "philocracy", "name": "Philocracy", "skill": "github-pr-triage", "domain": "ops"},
+            {"id": "aathi-iva-yarra", "name": "Scene: Aathi Iva Yarra", "skill": "davinci-ingest", "domain": "media"},
+            {"id": "aethergate", "name": "AetherGate", "skill": "github-pr-triage", "domain": "dev"},
+            {"id": "tempo-adhd", "name": "TempoADHDAssist", "skill": "github-pr-triage", "domain": "ops"},
+        ]
+        fleet: List[Dict[str, Any]] = []
+        for item in catalog:
+            candidate = projects_dir / item["name"]
+            fleet.append({**item, "present_on_disk": candidate.exists(), "path": str(candidate)})
+        return fleet
 
 
 workspace_service = WorkspaceService()

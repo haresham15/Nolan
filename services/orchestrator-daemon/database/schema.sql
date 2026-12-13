@@ -32,8 +32,10 @@ CREATE TABLE IF NOT EXISTS subagent_tasks (
     dag_id TEXT REFERENCES dag_executions(id),
     node_id TEXT NOT NULL,
     model_target TEXT NOT NULL,
+    worker_node TEXT NOT NULL DEFAULT 'LOCAL_PC',
     tokens_in INTEGER DEFAULT 0,
     tokens_out INTEGER DEFAULT 0,
+    cost_usd_saved REAL NOT NULL DEFAULT 0.0,
     latency_ms REAL DEFAULT 0.0,
     result_summary TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -55,6 +57,7 @@ CREATE TABLE IF NOT EXISTS episodic_memories (
     id TEXT PRIMARY KEY,
     namespace TEXT NOT NULL,
     fact_text TEXT NOT NULL,
+    embedding_json TEXT,
     confidence_score REAL DEFAULT 1.0,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -153,10 +156,12 @@ CREATE TABLE IF NOT EXISTS token_usage_ledger (
     id TEXT PRIMARY KEY,
     source TEXT NOT NULL,
     model_target TEXT NOT NULL,
+    worker_node TEXT NOT NULL DEFAULT 'LOCAL_PC',
     tokens_in INTEGER NOT NULL DEFAULT 0,
     tokens_out INTEGER NOT NULL DEFAULT 0,
     cache_hit INTEGER NOT NULL DEFAULT 0,
     tokens_saved INTEGER NOT NULL DEFAULT 0,
+    cost_usd_saved REAL NOT NULL DEFAULT 0.0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 

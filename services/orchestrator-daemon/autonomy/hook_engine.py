@@ -39,6 +39,7 @@ from mcp.client_pool import mcp_pool
 from protocols.protocol_engine import protocol_engine
 from security import permission_engine
 from security.keyring_bridge import keyring_bridge
+from security.secret_scrubber import REDACTION_MARKER
 from .event_bus import EventBus, event_bus
 from .presence import PresenceMonitor, presence_monitor
 
@@ -171,6 +172,54 @@ STARTER_HOOKS: List[Dict[str, Any]] = [
         "only_when_away": False,
         "quiet_hours_bypass": False,
         "max_tier": int(PermissionTier.TIER_0_SAFE),
+    },
+    {
+        "id": "hook-portfolio-governance-tue",
+        "name": "Tuesday Portfolio Governance Briefing (Tier-0 Read-Only)",
+        "description": "Runs read-only portfolio drift and tax-loss harvesting analysis every Tuesday morning.",
+        "enabled": True,
+        "trigger_type": HookTriggerType.CRON.value,
+        "trigger_config": {"cron": "30 8 * * 2"},
+        "condition": {},
+        "action_type": HookActionType.SKILL_RUN.value,
+        "action_config": {"skill_name": "portfolio-sentinel"},
+        "severity": NotificationSeverity.NORMAL.value,
+        "cooldown_sec": 3600,
+        "only_when_away": False,
+        "quiet_hours_bypass": False,
+        "max_tier": int(PermissionTier.TIER_0_SAFE),
+    },
+    {
+        "id": "hook-portfolio-risk-fri",
+        "name": "Friday Portfolio Risk Sentinel Check (Tier-0 Read-Only)",
+        "description": "Evaluates weekly volatility fuse and allocation drift every Friday afternoon.",
+        "enabled": True,
+        "trigger_type": HookTriggerType.CRON.value,
+        "trigger_config": {"cron": "0 15 * * 5"},
+        "condition": {},
+        "action_type": HookActionType.SKILL_RUN.value,
+        "action_config": {"skill_name": "portfolio-sentinel"},
+        "severity": NotificationSeverity.NORMAL.value,
+        "cooldown_sec": 3600,
+        "only_when_away": False,
+        "quiet_hours_bypass": False,
+        "max_tier": int(PermissionTier.TIER_0_SAFE),
+    },
+    {
+        "id": "hook-media-ingest",
+        "name": "Camera SD / ProRes Ingest Proxy Watcher",
+        "description": "Queues Home Lab FFmpeg proxy encoding and DaVinci Resolve 20 scaffolding when new footage drops.",
+        "enabled": True,
+        "trigger_type": HookTriggerType.EVENT.value,
+        "trigger_config": {"topic": "media.ingest.detected"},
+        "condition": {},
+        "action_type": HookActionType.SKILL_RUN.value,
+        "action_config": {"skill_name": "davinci-ingest"},
+        "severity": NotificationSeverity.NORMAL.value,
+        "cooldown_sec": 60,
+        "only_when_away": False,
+        "quiet_hours_bypass": False,
+        "max_tier": int(PermissionTier.TIER_1_SOFT),
     },
 ]
 
@@ -307,7 +356,7 @@ class HookEngine:
             d = h.model_dump(mode="json")
             # Never leak plaintext webhook secrets via REST or WebSocket
             if isinstance(d.get("trigger_config"), dict) and "hmac_secret" in d["trigger_config"]:
-                d["trigger_config"] = {**d["trigger_config"], "hmac_secret": "__JARVIS_SECRET_REDACTED__"}
+                d["trigger_config"] = {**d["trigger_config"], "hmac_secret": REDACTION_MARKER}
             snooze_rem = max(0, int(self._snoozed_until.get(h.id, 0) - now))
             d["snoozed_remaining_sec"] = snooze_rem
             items.append(d)

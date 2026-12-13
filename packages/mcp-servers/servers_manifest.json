@@ -184,6 +184,49 @@
           "name": "list_audio_devices",
           "description": "Lists all connected Windows audio rendering endpoints and microphones",
           "parameters": {}
+        },
+        {
+          "name": "dispatch_ffmpeg_proxy",
+          "description": "Queues an FFmpeg proxy transcode job on the Home Lab node for Sony a6100 or ProRes footage",
+          "parameters": { "source_dir": { "type": "string" }, "camera_profile": { "type": "string" }, "target_resolution": { "type": "string" } }
+        },
+        {
+          "name": "scaffold_davinci_project",
+          "description": "Scaffolds a DaVinci Resolve 20 project folder tree with CST and timeline presets",
+          "parameters": { "project_name": { "type": "string" }, "base_dir": { "type": "string" } }
+        },
+        {
+          "name": "syntinuum_guest_outreach",
+          "description": "Scores Syntinuum Season 3 guest candidates and stages Tier-1 draft outreach emails",
+          "parameters": { "season": { "type": "integer" }, "topic_focus": { "type": "string" }, "max_candidates": { "type": "integer" } }
+        }
+      ]
+    },
+    "mcp-tempo": {
+      "transport": "stdio",
+      "command": "python",
+      "args": ["-m", "mcp_tempo"],
+      "description": "Bidirectional Tempo (TempoADHDAssist) focus task sync and sprint session launcher",
+      "tools": [
+        {
+          "name": "list_tasks",
+          "description": "Lists active Tempo tasks and focus session state",
+          "parameters": { "status": { "type": "string" } }
+        },
+        {
+          "name": "upsert_task",
+          "description": "Creates or updates a time-boxed Tempo focus task",
+          "parameters": { "title": { "type": "string" }, "domain": { "type": "string" }, "duration_min": { "type": "integer" } }
+        },
+        {
+          "name": "start_focus_session",
+          "description": "Starts a Tempo sprint block paired with a GlazeWM workspace layout",
+          "parameters": { "task_id": { "type": "string" }, "duration_min": { "type": "integer" }, "workspace_layout": { "type": "string" } }
+        },
+        {
+          "name": "complete_task",
+          "description": "Marks a Tempo task as DONE",
+          "parameters": { "task_id": { "type": "string" } }
         }
       ]
     }

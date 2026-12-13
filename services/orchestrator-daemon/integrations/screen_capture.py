@@ -4,20 +4,39 @@ Captures pixel-perfect screenshots of the primary display or active foreground w
 using Windows GDI / System.Drawing, encoding directly to Base64 PNG.
 """
 import base64
+import hashlib
 import os
-import sys
 import subprocess
+import sys
+import time
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional
 
 IS_WINDOWS = sys.platform == "win32"
 SCREENSHOT_DIR = Path(__file__).parent.parent / "temp_screenshots"
 
 
 class ScreenCaptureBridge:
-    def __init__(self, output_dir: Path = SCREENSHOT_DIR):
+    def __init__(self, output_dir: Path = SCREENSHOT_DIR, min_interval_sec: float = 1.0):
         self.output_dir = output_dir
         self.output_dir.mkdir(parents=True, exist_ok=True)
+        self.ambient_stream_enabled = False
+        self.min_interval_sec = min_interval_sec
+        self._last_frame_hash: Optional[str] = None
+        self._last_capture_ts: float = 0.0
+
+    def set_ambient_stream_enabled(self, enabled: bool) -> Dict[str, Any]:
+        self.ambient_stream_enabled = bool(enabled)
+        if not self.ambient_stream_enabled:
+            self._last_frame_hash = None
+        return self.get_ambient_stream_status()
+
+    def get_ambient_stream_status(self) -> Dict[str, Any]:
+        return {
+            "enabled": self.ambient_stream_enabled,
+            "min_interval_sec": self.min_interval_sec,
+            "has_last_frame": self._last_frame_hash is not None,
+        }
 
     def capture_active_window(self) -> Dict[str, Any]:
         """
@@ -76,6 +95,51 @@ $bitmap.Dispose()
             "image_b64": b64_dummy,
             "full_b64_len": len(b64_dummy),
             "ocr_text": "TypeError: Cannot read properties of undefined (reading 'token_ledger')",
+        }
+
+    def capture_differential_frame(self, force: bool = False) -> Dict[str, Any]:
+        """
+        Captures a 1 fps differential frame only when `ambient_stream_enabled` is armed.
+        Returns `changed=False, skipped=True` when the screen pixels have not changed.
+        """
+        if not self.ambient_stream_enabled and not force:
+            return {
+                "success": False,
+                "privacy_blocked": True,
+                "error": "Ambient screen stream is disabled by HUD privacy toggle.",
+            }
+
+        now = time.monotonic()
+        if not force and self._last_capture_ts > 0 and (now - self._last_capture_ts) < self.min_interval_sec:
+            return {"success": True, "changed": False, "skipped": True, "reason": "RATE_LIMIT_1FPS"}
+
+        self._last_capture_ts = now
+        snap = self.capture_active_window()
+        if not snap.get("success"):
+            return snap
+
+        # Hash full PNG file if written, else hash returned base64 payload
+        out_file = self.output_dir / "latest_screen.png"
+        if out_file.exists():
+            raw_bytes = out_file.read_bytes()
+            full_b64 = base64.b64encode(raw_bytes).decode("ascii")
+        else:
+            full_b64 = str(snap.get("image_b64") or "")
+            raw_bytes = full_b64.encode("ascii")
+
+        frame_hash = hashlib.sha256(raw_bytes).hexdigest()
+        if not force and frame_hash == self._last_frame_hash:
+            return {"success": True, "changed": False, "skipped": True, "frame_hash": frame_hash}
+
+        self._last_frame_hash = frame_hash
+        return {
+            "success": True,
+            "changed": True,
+            "skipped": False,
+            "frame_hash": frame_hash,
+            "mime_type": "image/png",
+            "image_b64": full_b64,
+            "window_title": snap.get("window_title", "Active Desktop Window"),
         }
 
 

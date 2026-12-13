@@ -55,8 +55,8 @@ export function ApprovalModal() {
         <div className="flex items-center justify-between px-5 py-3.5 bg-amber-500/10 border-b border-amber-500/30">
           <div className="flex items-center gap-2.5">
             <ShieldAlert className="w-5 h-5 text-amber-400" />
-            <h3 id="approval-title" className="font-sans font-bold text-sm text-neutral-100">
-              Permission Gate Required — Tier {approvalModalGate.tier}
+            <h3 id="approval-title" className="font-sans font-semibold text-sm text-neutral-100">
+              Authorization Required (Tier {approvalModalGate.tier})
             </h3>
           </div>
           <button
@@ -71,15 +71,15 @@ export function ApprovalModal() {
         <div className="p-5 space-y-4 text-xs font-mono">
           <div className="p-3 rounded-lg bg-jarvis-surface/80 border border-jarvis-border/60 space-y-1.5">
             <div className="flex items-center justify-between">
-              <span className="text-neutral-400">Target Server:</span>
+              <span className="text-neutral-400">Server:</span>
               <span className="text-jarvis-cyan font-bold">{approvalModalGate.mcp_server}</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-neutral-400">Tool Operation:</span>
+              <span className="text-neutral-400">Tool:</span>
               <span className="text-neutral-200 font-bold">{approvalModalGate.tool_name}</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-neutral-400">Created:</span>
+              <span className="text-neutral-400">Time:</span>
               <span className="text-neutral-400">
                 {new Date(approvalModalGate.created_at).toLocaleTimeString()}
               </span>
@@ -87,8 +87,8 @@ export function ApprovalModal() {
           </div>
 
           <div>
-            <span className="text-[11px] font-semibold text-neutral-400 uppercase tracking-wider">
-              Reason & Impact
+            <span className="text-[11px] font-medium text-neutral-400">
+              Details
             </span>
             <p className="mt-1 text-neutral-200 font-sans text-sm leading-relaxed p-3 rounded-lg bg-jarvis-surface/60 border border-jarvis-border/50">
               {approvalModalGate.explanation}
@@ -96,8 +96,8 @@ export function ApprovalModal() {
           </div>
 
           <div>
-            <span className="text-[11px] font-semibold text-neutral-400 uppercase tracking-wider">
-              Payload Preview
+            <span className="text-[11px] font-medium text-neutral-400">
+              Parameters
             </span>
             <pre className="mt-1 p-3 rounded-lg bg-jarvis-canvas border border-jarvis-border/60 text-neutral-300 text-[11px] overflow-x-auto max-h-40">
               {JSON.stringify(approvalModalGate.payload_preview, null, 2)}
@@ -107,12 +107,12 @@ export function ApprovalModal() {
           {/* Tier-3 Passkey Confirmation */}
           {isTier3 && (
             <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 space-y-2">
-              <div className="flex items-center gap-2 text-red-400 font-bold text-xs">
+              <div className="flex items-center gap-2 text-red-400 font-semibold text-xs">
                 <Lock className="w-4 h-4" />
-                <span>Tier-3 Critical Protection: Hardware Confirmation</span>
+                <span>Passkey Required</span>
               </div>
               <p className="text-[11px] font-sans text-neutral-300">
-                Enter your administrative passkey or touch your security key to authorize this action.
+                Enter your security passkey to confirm this action.
               </p>
               <div className="flex items-center gap-2">
                 <KeyRound className="w-4 h-4 text-neutral-400" />

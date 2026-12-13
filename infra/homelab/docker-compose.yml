@@ -1,0 +1,83 @@
+# Project N.O.L.A.N. v3.0 — Home Lab Worker Node & AetherGate Stack
+# Run on your repurposed desktop PC joined to the same Tailscale WireGuard tailnet.
+
+services:
+  redis-hnsw:
+    image: redis/redis-stack-server:7.4.0-v1
+    container_name: nolan-redis-hnsw
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  llama-server:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    container_name: nolan-qwen-inference
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - ${MODELS_DIR:-./models}:/models:ro
+    command:
+      - --model
+      - /models/${QWEN_MODEL_FILE:-Qwen3-30B-A3B-Q4_K_M.gguf}
+      - --alias
+      - ${QWEN_MODEL_ALIAS:-qwen-35b-local}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --ctx-size
+      - ${QWEN_CTX_SIZE:-16384}
+      - --threads
+      - ${LLAMA_THREADS:-8}
+      - --n-gpu-layers
+      - ${LLAMA_GPU_LAYERS:-0}
+      - --metrics
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  aethergate:
+    image: ${AETHERGATE_IMAGE:-ghcr.io/hareshmurugesan/aethergate:latest}
+    container_name: nolan-aethergate
+    restart: unless-stopped
+    depends_on:
+      redis-hnsw:
+        condition: service_healthy
+      llama-server:
+        condition: service_healthy
+    environment:
+      REDIS_ADDR: redis-hnsw:6379
+      UPSTREAM_OPENAI_URL: http://llama-server:8080/v1
+      CACHE_SIMILARITY_THRESHOLD: ${AETHERGATE_THRESHOLD:-0.92}
+      PORT: "8081"
+    ports:
+      - "8081:8081"
+
+  nolan-worker-runner:
+    image: ${NOLAN_WORKER_IMAGE:-python:3.12-slim}
+    container_name: nolan-worker-runner
+    restart: unless-stopped
+    depends_on:
+      - llama-server
+    environment:
+      NOLAN_DAEMON_URL: http://${WORKSTATION_TAILSCALE_IP:-100.64.0.1}:8420
+      HOMELAB_OPENAI_URL: http://llama-server:8080/v1
+      AETHERGATE_URL: http://aethergate:8081
+      WORKER_NODE: HOMELAB_QWEN
+    command:
+      - sh
+      - -c
+      - "echo 'nolan-worker-runner online targeting' $$HOMELAB_OPENAI_URL && tail -f /dev/null"
+
+volumes:
+  redis_data:

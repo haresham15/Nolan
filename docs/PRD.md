@@ -1,205 +1,259 @@
-# Project J.A.R.V.I.S. — Master Product Requirements Document (PRD) & Technical Specification
+# Project N.O.L.A.N. (formerly J.A.R.V.I.S.) — Master Product Requirements Document (PRD) & As-Built Technical Specification
 
-**Subtitle:** Just A Rather Very Intelligent System — Personal Desktop AI Orchestrator, Smart Home Hub & Multi-Agent Delegation Engine  
-**Version:** 1.0.0 / 2.0 (Master Unified Spec)  
-**Target Platform:** Desktop (Windows 11 Primary / Cross-Platform Tauri v2 + Next.js 15 App Router + FastAPI Local Daemon)  
-
----
-
-## 1. Executive Summary & Product Vision
-
-Project J.A.R.V.I.S. is a local-first, ultra-low-latency desktop command center and multi-agent orchestration system designed to unify all personal AI subscriptions, local developer environments, academic workflows, productivity apps, and physical smart-home ecosystems under a single cohesive persona.
-
-Instead of switching between browser tabs, IDE panels, and mobile apps, J.A.R.V.I.S. sits at the OS level on the laptop. It listens via wake-word or global hotkey, accepts multi-modal inputs (voice, text, files, screen context), classifies and decomposes tasks through a lightweight Hydrogen Delegation Router, and dispatches work to specialized frontier models (Gemini 4 Argon, Claude, Gemini Flash on Antigravity (`agy`), Gemini Pro, and ChatGPT) and physical/software Model Context Protocol (MCP) connectors. Every state-mutating or external action is governed by a strict Tiered Permission & Guardrail Engine, while a custom J.A.R.V.I.S. Persona Engine delivers dry wit, situational awareness, and proactive voice/text briefings.
+**Subtitle:** Nunu's Orchestrated Local Agent Network — Personal Desktop AI Orchestrator, Browser Copilot, Smart Home Hub & Multi-Agent Delegation Engine  
+**Version:** 2.1 (As-Built Unified Spec)  
+**Target Platform:** Windows 11 Primary (Tauri v2 Rust Shell + Next.js 15 HUD + FastAPI/LangGraph Daemon + Chrome/Dia MV3 Extension)  
 
 ---
 
-## 2. Core System Architecture
+## 1. Executive Summary & Current State
 
-### 2.1 High-Level Stack
+Project **N.O.L.A.N.** (rebranding in progress from **Project J.A.R.V.I.S.**) is a local-first, low-latency desktop command center, multi-agent orchestration daemon, and browser copilot. It unifies local developer workflows (`agy` / Antigravity IDE, `claude` CLI, Git, GlazeWM), academic pipelines (Canvas LMS + Gemini/ChatGPT split-brain), browser context (Dia extension), physical smart-home connectors, and outbound voice escalation (Twilio + Gemini Live) behind a single FastAPI control plane on port `8420`.
 
-- **Desktop Shell & OS Integration:** Tauri v2 (Rust) for native system-tray residency, global keyboard shortcuts (`Alt + Space` / `Win + J`), low RAM footprint, native OS notifications, window management hooks (compatible with GlazeWM / Seelen UI), and hardware microphone/audio stream access.
-- **Frontend UI:** Next.js 15 (App Router) + React 19 + Tailwind CSS + Framer Motion, featuring a modular HUD/bento workspace alongside a central conversational command stream.
-- **Backend Orchestration Daemon:** FastAPI (Python 3.12+) + AsyncIO + LangGraph running locally as a background service on port `8420`, managing stateful agent graphs, MCP client pools, token budgets, and SSE/WebSocket real-time streaming to the frontend.
-- **Unified Protocol Layer:** Model Context Protocol (MCP) (JSON-RPC 2.0 over Local STDIO and Streamable HTTP/SSE) acting as the standardized bridge between the orchestrator and every AI provider, local IDE, web app, and smart-home bridge.
-- **Local Persistence & Memory:**
-  - **PostgreSQL 16 + pgvector** (with SQLite + `sqlite-vec` fallback): Stores long-term episodic memory, conversation logs, project context, and semantic embeddings.
-  - **Redis / In-Memory State Store:** Sub-millisecond session context, active task queues, and real-time device telemetry cache.
-  - **OS Keyring / Windows Credential Manager:** Encrypted storage for API keys, OAuth2 refresh tokens, and Home Assistant long-lived access tokens.
+### Current Implementation Snapshot
+- **Implemented Core:** FastAPI + LangGraph daemon (`services/orchestrator-daemon`), SQLite3 WAL persistence (`jarvis_local.db`), Neon Control Plane (`NeonOrchestrator` + 4 `HydrogenProfile` workers), Hydrogen Router v2 (`ast_slicer.py`, `router.py`), Autonomous Hook Engine (`CRON`, `INTERVAL`, `EVENT`, `WEBHOOK`, `PRESENCE`), 4-tier Permission Engine, DPAPI Keyring Bridge, Secret Scrubber, 8-server MCP manifest, Wispr Flow + Voice Pipeline, Twilio + Gemini Live outbound/inbound voice bridge, Next.js 15 HUD (12 views), `@nolan/orb-core` 3D WebGL sphere, Chrome/Dia MV3 extension, and Tauri v2 tray shell + `nolan.ps1` Windows CLI.
+- **In-Progress / Transitional:** Brand migration from `J.A.R.V.I.S.` to `N.O.L.A.N.` (legacy `jarvis.ps1`, `jarvis_local.db`, `useJarvisHudStore`, `__JARVIS_SECRET_REDACTED__`, and `design/tokens.json` titles remain).
+- **Planned / Upgrade Paths:** PostgreSQL 16 + `pgvector` and Redis remain documented upgrade targets; current runtime persistence is SQLite3 + WAL.
 
 ---
 
-## 3. Multi-Model Routing & The "Hydrogen" Delegation Engine
-
-### 3.1 The Hydrogen Router (Tier-0 Triage & Task Decomposition)
-To keep token usage and latency near zero for routine commands, every incoming prompt (voice transcript, text command, or uploaded file event) first hits the Hydrogen Delegation Layer:
-- **Architecture:** An ultra-lightweight local or micro-cloud classifier/router (Hydrogen routing layer / quantized local SLM + deterministic semantic router).
-- **Intent Classification:** Determines within `<80ms` whether the request is a simple IoT toggle, a complex multi-step engineering build, an academic assignment, a calendar/email action, or a conversational query.
-- **DAG Task Decomposition:** Splits compound requests into a Directed Acyclic Graph (DAG) of parallel and sequential subtasks.
-- **Token & Cost Optimization:** Strips unnecessary chat history and injects only the exact RAG/file slices needed by each downstream model so expensive frontier tokens are never wasted on boilerplate routing.
-
-### 3.2 Specialized AI Model Routing Matrix
-
-| Model / Platform | Assigned Role & Domain | Trigger Criteria & Workloads | Integration Mechanism |
-| :--- | :--- | :--- | :--- |
-| **Hydrogen (Tier-0 Router)** | Intent Triage, Prompt Compression & Sub-Agent Delegation | Every incoming user request; direct handling of simple device toggles, status checks, and timers. | Local FastAPI Router / Low-latency Classifier |
-| **Gemini 4 Argon** | Master Planning, System Architecture & Deep Detailing | PRDs, system design, multi-file refactor plans, database schemas, algorithm proofs, and complex task breakdown before coding begins. | Google AI / Vertex / Antigravity Model Endpoint |
-| **Claude (Sonnet / Opus)** | Primary Heavy Software Engineering & Code Generation | Full-feature implementation, complex debugging, multi-file TypeScript/Python/Rust/C++ generation, and test suite authoring. | Anthropic API / Claude Code MCP Bridge |
-| **Gemini Flash (on Antigravity)** | Rapid Micro-Coding, Boilerplate & Inline Edits | Small UI tweaks, Tailwind styling fixes, regex, quick scripts, lint fixes, and fast file patches directly inside Google Antigravity IDE (`agy` CLI). | Antigravity IDE MCP Server & `agy` CLI Subprocess |
-| **Gemini + ChatGPT Split** | Academic & School Assignment Engine | Coursework analysis, Canvas assignment breakdowns, essay drafting/critique, problem-set verification, and cross-checking answers. | Dual-dispatch pipeline (Gemini + OpenAI API) |
-
-### 3.3 The Academic Split-Brain Workflow (Gemini + ChatGPT)
-1. **Context Ingestion:** Fetches the assignment prompt, syllabus rubric, and reading PDFs (via Canvas MCP or file upload).
-2. **Parallel Execution:**
-   - **Gemini Branch:** Synthesizes long-context course readings, lecture notes, and historical/technical source material with strict factual grounding.
-   - **ChatGPT Branch:** Generates structural outlines, alternative analytical angles, practice quiz verification, or stylistic naturalization passes.
-3. **Cross-Verification & Synthesis:** Hydrogen compares both outputs, flags any factual or mathematical discrepancies, and presents a unified, natural, human-toned deliverable in the main interface.
-
-### 3.4 The Engineering Hand-Off Loop (Argon -> Claude -> Gemini Flash on Antigravity)
-1. **Stage 1 — Specification (Argon):** Argon inspects the repository tree and produces a rigorous technical execution plan, file-by-file change manifest, and interface contracts.
-2. **Stage 2 — Core Implementation (Claude):** Claude receives Argon's spec and writes the core architectural modules, backend logic, and complex state management.
-3. **Stage 3 — Fast Iteration & Polish (Gemini Flash on Antigravity):** Minor edits, prop wiring, linting, and rapid hot-fixes are delegated to Gemini Flash running on Antigravity (`agy`) to preserve Claude rate limits and maximize speed.
-
----
-
-## 4. Physical & Smart Home Connectors (IoT Layer)
-
-### 4.1 Unified Smart Home Hub Architecture
-- **Google Home & Smart Lights:**
-  - Connected via Home Assistant Matter Hub / Google Smart Home Local SDK and native LAN protocols (Philips Hue Bridge API, LIFX LAN, Wemo, Govee Local API, WLED).
-  - Supports granular lighting states: color temperature (Kelvin 2000K–6500K), RGB hex values, brightness percentages (0–100%), and automated scene transitions.
-- **iPhone & Siri Integration:**
-  - **Inbound (Siri -> J.A.R.V.I.S.):** Custom iOS Shortcuts bound to Siri voice triggers (`"Hey Siri, ask Jarvis to..."`) that send HMAC-SHA256 authenticated HTTPS/Tailscale webhook payloads (voice transcript, current iOS Focus mode, battery level, or clipboard contents) directly to the laptop's FastAPI daemon.
-  - **Outbound (J.A.R.V.I.S. -> iPhone):** Push notifications, actionable confirmation prompts, and Shortcut triggers via Pushcut / APNs / Home Assistant Companion App (e.g., setting iPhone alarms, toggling Focus modes, or sending links to Safari).
-- **Environmental & Desk Peripherals:**
-  - Smart plugs, thermostats, media playback targets (AirPlay / Chromecast / local desktop audio routing), and PC power/sleep state via Wake-on-LAN (WoL) and DDC/CI.
-
-### 4.2 Smart Home Scene Macros
-- **"Deep Code / Build Mode":** Sets desk lights to cool daylight (5000K, 80%), enables Windows/iOS Do Not Disturb, launches Antigravity IDE, and mutes non-critical notifications.
-- **"Cinema / Color Grading Mode":** Dims room lights to bias-lighting 6500K at 10% (or off), switches monitor reference profile, and pauses background indexing.
-- **"Night Wind-Down / Sleep Protocol":** Transitions lights to warm amber (2200K, 15%), checks tomorrow's first calendar event, confirms alarm status on iPhone, and puts non-essential displays to sleep.
-
----
-
-## 5. Software & Application Connectors (MCP Ecosystem)
-
-1. **Google Antigravity IDE (`agy`):** Direct CLI and local workspace MCP binding to read/write files, trigger Gemini Flash edits, and inspect terminal output.
-2. **Git & GitHub MCP:** Branch creation, diff inspection, PR creation, commit drafting, and CI/CD deployment status monitoring (Vercel / AWS).
-3. **Local Terminal & Process Manager:** Sandboxed PowerShell/WSL2 execution, Docker container status, and localhost port monitoring.
-4. **Canvas LMS Connector:** Fetches upcoming assignments, due dates, announcements, syllabus files, and gradebook updates via Canvas REST API.
-5. **Google Workspace MCP:** Searches and reads documents, drafts/sends emails, schedules study blocks or meetings, and exports formatted Google Docs/Sheets.
-6. **Task & Project Trackers:** Syncs action items with Tempo, Notion, or local Markdown task boards.
-7. **Media & Creative Apps:** Spotify / Apple Music playback control; DaVinci Resolve 20 project status hooks and render-queue completion alerts.
-8. **Browser & Web Research:** Playwright / Firecrawl MCP for headless web scraping, documentation lookup, and automated form/workflow execution.
-
----
-
-## 6. Multi-Modal Interaction & Frontend Interface Specification
-
-### 6.1 Multi-Modal Input Pipeline
-- **Voice Control:**
-  - **Wake-Word Engine:** Local Porcupine / OpenWakeWord listening continuously for "Hey Jarvis" or "Jarvis" with `<1%` CPU usage.
-  - **Push-to-Talk:** Global hotkey (`Alt + Space`) from anywhere in Windows 11.
-  - **Speech-to-Text (STT):** Local GPU-accelerated Faster-Whisper (Large-v3-Turbo) or streaming Deepgram Nova-3 for sub-300ms transcription with technical vocabulary boosting (`agy`, `Argon`, `GlazeWM`, `FastAPI`, `pgvector`).
-  - **VAD & Barge-In:** Silero VAD v5 allows interrupting J.A.R.V.I.S. mid-sentence, immediately halting TTS playback and pivoting context.
-- **Text Control:** Spotlight-style floating Quick Command Bar (`Win + J`) for instant one-line commands over any active window, plus the full-screen/tiled main HUD.
-- **File Upload & Screen Context:** Drag-and-drop multi-file ingestion and active-window OCR/screenshot capture via Windows Graphics Capture API.
-
-### 6.2 Frontend UI Layout ("Simple, High-Utility Command Deck")
-- **Center Stage:** Unified Command & Chat Stream with model badges, live diffs, and acoustic waveform.
-- **Left Rail:** Active Module & Connector Dock with live status pills and routing overrides.
-- **Right Rail:** Smart Home Telemetry Card, Task & Delegation DAG Card, and Permission Inbox.
-
----
-
-## 7. Security, Permission Architecture & Guardrails
-
-### 7.1 Four-Tier Permission Matrix
-
-| Tier | Risk Level | Example Actions | Approval Mechanism |
-| :--- | :--- | :--- | :--- |
-| **Tier 0** | Green (Safe) | Reading files, searching Drive/Canvas, checking calendar, toggling room lights, generating plans in Argon. | **Auto-Execute:** Runs immediately; logged in activity stream. |
-| **Tier 1** | Blue (Low Risk) | Creating Google Doc drafts, writing code to a feature branch or staging buffer in Antigravity, adding local tasks. | **Soft Execute + Undo:** Executes with instant 1-click "Revert / Undo" toast notification. |
-| **Tier 2** | Amber (Medium-High) | Sending emails, modifying Calendar events, running install commands (`npm i`, `pip`), `git push`, overwriting uncommitted files. | **Explicit Permission Gate:** Pauses execution, presents diff/preview card, and prompts: *"Shall I proceed, sir?"* |
-| **Tier 3** | Red (Critical) | Deleting files/repos (`rm -rf`), modifying cloud billing/prod databases, financial transactions, unlocking physical doors. | **Hard Border / 2FA:** Blocked by default; requires explicit typed passkey or multi-step biometric confirmation. |
-
-### 7.2 Hard Boundary Rules
-- **Path Sandboxing:** File tools strictly scoped to whitelisted project directories.
-- **Secret Redaction Middleware:** Local regex/entropy scanner replaces secrets with `__JARVIS_SECRET_REDACTED__` before external API calls.
-- **Emergency Kill-Switch:** `Ctrl + Shift + Esc` or voice command `"Jarvis, abort"` immediately halts all streams, subprocesses, and tool calls.
-
----
-
-## 8. Persona & Communication Engine
-
-- **Tone & Cadence:** Composed, articulate, hyper-competent, slightly dry British/transatlantic wit inspired by Paul Bettany's J.A.R.V.I.S.—never robotic, overly verbose, or sycophantic.
-- **Situational Brevity:** Crisp, tactical responses during deep work; clear impact statements on Tier-2 gates.
-- **TTS Engine:**
-  - Primary: ElevenLabs Flash v2.5 (`<75ms` time-to-first-audio).
-  - Fallback: Kokoro-82M / Piper TTS local ONNX runtime for zero-cost, instant offline speech.
-
----
-
-## 9. Monorepo Structure & Local Daemon Architecture (v2.0)
+## 2. Monorepo Layout
 
 ```text
-jarvis-core/
+CustomJarvisConnector/
 ├── apps/
-│   ├── desktop-shell/       # Tauri v2 (Rust) Windows 11 native shell
-│   └── hud-frontend/        # Next.js 15 App Router / React 19 / Tailwind CSS
+│   ├── desktop-shell/           # Tauri v2 (Rust) Windows 11 tray-resident shell & splash handoff
+│   ├── dia-extension/           # Chrome/Dia MV3 extension (DOM pruner, highlighter, Gemini inspector, sidepanel)
+│   └── hud-frontend/            # Next.js 15 App Router + React 19 + Tailwind CSS + Zustand HUD (port 3000)
 ├── services/
-│   └── orchestrator-daemon/ # Python 3.12+ / FastAPI / LangGraph backend (Port 8420)
+│   └── orchestrator-daemon/     # Python 3.12+ FastAPI + LangGraph daemon (port 8420)
+│       ├── adapters/            # agy, claude, gemini_web_bridge, health_watchdog, windows_process, bus_mcp_hub
+│       ├── agents/              # agent_matrix.py
+│       ├── autonomy/            # event_bus.py, hook_engine.py, presence.py, watchers.py
+│       ├── comms/               # audio_codec.py, channels.py, notification_router.py, twilio_gemini_bridge.py
+│       ├── database/            # db.py, schema.sql (SQLite3 WAL)
+│       ├── engine/              # dag_executor.py
+│       ├── integrations/        # git_engine.py, glazewm.py, screen_capture.py
+│       ├── mcp/                 # client_pool.py
+│       ├── neon/                # orchestrator.py, hydrogen_runtime.py, dia_bridge.py, mcp_hub.py, native_tools.py, skill_loader.py
+│       ├── protocols/           # protocol_engine.py (8 proactive protocols)
+│       ├── security/            # keyring_bridge.py, path_sandbox.py, permission_engine.py, secret_scrubber.py
+│       ├── skills/              # dia-page-audit, github-pr-triage
+│       ├── telemetry/           # hardware.py, window_tracker.py
+│       └── workspace/           # workspace_service.py
 ├── packages/
-│   ├── contracts/           # Shared Pydantic & TypeScript type definitions
-│   ├── hydrogen-router/     # Intent classifier, semantic vector cache, DAG planner
-│   ├── voice-pipeline/      # Whisper, VAD, ElevenLabs & Kokoro TTS integration
-│   └── mcp-servers/         # Modular MCP servers (Antigravity, Claude, Smart Home, etc.)
-└── design/
-    └── tokens.json          # DTCG 3-tier design tokens & OKLCH color palette
+│   ├── contracts/               # Shared Pydantic (Python) & TypeScript schemas
+│   ├── hydrogen-router/         # Tier-0 router, AST code slicer (ast_slicer.py)
+│   ├── mcp-servers/             # servers_manifest.json & mcp_bridges (Antigravity, Claude, Smart Home, Siri, etc.)
+│   ├── nolan-orb/               # @nolan/orb-core (Three.js / R3F / Postprocessing + audio pipeline)
+│   └── voice-pipeline/          # Wispr Flow auto-edit, OpenWakeWord, Silero VAD, Faster-Whisper STT, ElevenLabs/Kokoro TTS
+├── design/
+│   └── tokens.json              # DTCG 3-tier OKLCH design tokens
+├── docs/
+│   ├── PRD.md                   # This specification
+│   ├── PRODUCTION_DEPLOYMENT_GUIDE.md
+│   └── siri_shortcuts/          # ask_jarvis_shortcut.json, ask_nolan_shortcut.json
+├── nolan.ps1 / jarvis.ps1       # Windows 11 CLI launcher, DPAPI vault, service & tunnel manager
+└── package.json                 # npm workspaces root (nolan-core)
 ```
 
 ---
 
-## 10. The 12 Interactive Frontend HUD Modules
+## 3. Core Architecture & Control Plane
 
-1. **Central Command & Chat Stream:** Main conversational timeline with streaming responses and routing badges.
-2. **Hydrogen Live DAG Visualizer:** Interactive React Flow node graph showing real-time sub-agent execution states.
-3. **AI Subscription & Token Ledger Dock:** Live latency (ms), token consumption, and manual override switches.
-4. **Smart Home & Room Lighting Matrix:** Sliders for desk/room brightness, Kelvin wheel, RGB picker, and scene buttons.
-5. **Antigravity & Git Sprint Monitor:** Active repo, branch, diff stats, localhost ports, and queued micro-tasks.
-6. **Academic Split-Brain Comparison Deck:** Canvas rubric, side-by-side Gemini + ChatGPT outputs, and merged synthesis.
-7. **Permission Gate & Security Approval Queue:** Amber/Red confirmation cards with 1-click voice/keyboard approval.
-8. **Acoustic Voice Bar & Spectrogram HUD:** Reactive bottom audio visualizer for wake-word, listening, and TTS.
-9. **Unified Day Ribbon:** Chronological ribbon combining Calendar, Tempo tasks, and Canvas deadlines.
-10. **Creative & Media Telemetry Deck:** DaVinci Resolve render progress, Spotify/Apple Music controls, audio routing.
-11. **Episodic Memory Vault:** Searchable pgvector explorer to inspect, pin, and edit stored long-term facts.
-12. **System Hardware & Daemon Health Monitor:** Live CPU, RAM, GPU temperature, VRAM usage, and MCP heartbeats.
+### 3.1 Hydrogen Router v2 & AST Slicing
+- **Intent Triage & Routing (`packages/hydrogen-router/hydrogen_router/router.py`):** Classifies incoming commands, checks semantic cache (`semantic_cache` table), and tracks token savings in `token_usage_ledger`.
+- **AST Code Slicer (`ast_slicer.py`):** Extracts targeted function/class AST nodes and pruned dependency subgraphs before LLM dispatch (`/api/v1/context/slice`), reducing prompt token volume.
+- **Budget & Ledger:** Exposed via `GET /api/v1/hydrogen/budget`.
+
+### 3.2 Neon Control Plane & Ephemeral Worker Runtime
+Implemented in `services/orchestrator-daemon/neon/`:
+- **NeonOrchestrator (`orchestrator.py`):**
+  - Classifies goals into `FAST_PATH` vs. `DEEP_PATH`.
+  - Compiles structured JSON `ExecutionPlan` DAGs (`PlanStep` nodes with dependencies and `WorkerStepCall` lists).
+  - Lazy-matches `SKILL.md` metadata via `skill_loader.py` and injects full SOPs only into assigned workers.
+  - Dispatches independent worker waves in parallel (`asyncio.gather`) and streams live telemetry (`PLAN_CREATED`, `AGENT_SPAWNED`, `TOOL_CALLED`, `APPROVAL_REQUIRED`, `ARTIFACT_READY`, `AGENT_FAILED`) over WebSocket.
+  - Supports HITL pause/resume (`_paused_workers` bounded `OrderedDict`).
+- **Four Hydrogen Worker Profiles (`hydrogen_runtime.py`):**
+  - `hydrogen-browser`: Fast multimodal — Dia DOM, screenshot, highlight, click.
+  - `hydrogen-dev`: High-precision coding — Filesystem, GitHub, Terminal, Context7.
+  - `hydrogen-intel`: High-context retrieval — Web search, Firecrawl, Vector/Memory.
+  - `hydrogen-ops`: Fast tool-calling — Calendar, Email, Smart Home, OS automation.
+  - Each worker executes a bounded ReAct loop (`max_steps=8`, strict token budget, tool allowlisting via `mcp_hub.py`, and Tier-1+ approval pauses).
+
+### 3.3 Multi-Model Dispatch & Adapters
+- **Model-as-MCP & CLI Bridges (`services/orchestrator-daemon/adapters/`):**
+  - `agy_adapter.py` / `antigravity_bridge.py`: Local Google Antigravity IDE (`agy`) CLI & hook integration (`/hooks/antigravity`, `/api/v1/connectors/antigravity/inject_hooks`).
+  - `claude_adapter.py`: Anthropic Claude Code CLI & git worktree runner.
+  - `gemini_web_bridge.py`: Authenticated Gemini Web bridge (`/api/v1/voice/gemini_web/*`, `/api/v1/connectors/gemini_auth_window`).
+  - `health_watchdog.py` & `windows_process.py`: Connector health monitoring (`/api/v1/connectors/health`) and OS process management.
+- **Academic Split-Brain (`mcp-academic-split`):** Dual-dispatch pipeline combining Canvas LMS rubric/assignment ingestion with parallel Gemini Pro + ChatGPT synthesis and cross-verification.
 
 ---
 
-## 11. Database Schema (PostgreSQL 16 + pgvector)
+## 4. Autonomous Event Bus, Hook Engine & Proactive Protocols
 
-- `sessions`: id (UUID PK), started_at, active_protocol, active_repo_path.
-- `messages`: id (UUID PK), session_id (FK), sender, input_mode, text_content, attachments_json, created_at.
-- `dag_executions`: id (UUID PK), message_id (FK), hydrogen_intent_json, dag_structure_json, status, execution_time_ms.
-- `subagent_tasks`: id (UUID PK), dag_id (FK), node_id, model_target, tokens_in, tokens_out, latency_ms, result_summary.
-- `permission_audit_log`: id (UUID PK), dag_id (FK), tier, mcp_server, tool_name, payload_preview, resolution, resolved_by, timestamp.
-- `episodic_memories`: id (UUID PK), namespace, fact_text, embedding (VECTOR(1536)), confidence_score, updated_at.
-- `iot_entity_cache`: entity_id (VARCHAR PK), domain, state_json, last_synced_at.
+### 4.1 Declarative Hook Engine (`services/orchestrator-daemon/autonomy/`)
+- **Trigger Types:** `CRON` (`croniter`), `INTERVAL`, `EVENT`, `WEBHOOK`, and `PRESENCE` (Win32 `GetLastInputInfo` idle/away tracking via `presence.py`).
+- **Safety & Noise Controls:** Per-hook cooldown suppression, `only_when_away` gating, quiet-hours bypass flags, safe predicate condition matching (no `eval()`), and a strict Tier-0/Tier-1 autonomous permission ceiling (Tier-2 escalates to HITL/notification; Tier-3 is blocked).
+- **Watchers & Bus:** `event_bus.py` and `watchers.py` (with cursor/error state persisted in `watcher_state`) emit events to `hook_engine.py`, recording executions in `hook_runs`.
+
+### 4.2 Proactive Protocols (`services/orchestrator-daemon/protocols/protocol_engine.py`)
+Triggered via `POST /api/v1/protocols/{protocol_id}/trigger`, orchestrating live calls across MCP servers, GlazeWM, hardware telemetry, git engine, and smart home bridges with offline fallbacks (e.g., `MORNING_BOOT` lighting, calendar, Canvas assignments, hardware summary, and git status).
 
 ---
 
-## 12. Local Daemon API & WebSocket Event Contracts
+## 5. Multi-Modal Voice, Comms & Browser Copilot
 
-### 12.1 REST Endpoints (`http://127.0.0.1:8420`)
-- `POST /api/v1/command` — Submit text/voice/files to Hydrogen.
-- `POST /api/v1/voice/stream` — Audio stream for wake-word, STT, and TTS.
-- `POST /api/v1/siri/webhook` — Inbound iPhone Siri Shortcuts.
-- `POST /api/v1/permissions/{id}/resolve` — Approve or deny Tier-2/Tier-3 actions.
-- `POST /api/v1/protocols/{protocol_id}/trigger` — Launch macro protocols.
+### 5.1 Voice Pipeline & Wispr Flow (`packages/voice-pipeline`)
+- **Input & Wake-Word:** `wakeword.py` (OpenWakeWord), `vad.py` (Silero VAD), `stt.py` (Faster-Whisper).
+- **Wispr Flow (`wispr_flow.py`):** Context-aware speech auto-editing (filler word removal, spoken self-correction resolution, active-window vocabulary biasing) exposed via `POST /api/v1/voice/auto_edit` and `POST /api/v1/voice/transcribe`.
+- **TTS:** `tts.py` (ElevenLabs Flash v2.5 primary, Kokoro local fallback) and provider switching via `/api/v1/voice/providers`.
 
-### 12.2 WebSocket Channel (`ws://127.0.0.1:8420/ws/hud`)
-- `hydrogen.dag.initialized` — Broadcasts task DAG & model assignments.
-- `agent.token.delta` — Streams live markdown/code tokens.
-- `permission.gate.pending` — Triggers approval UI card in Module 7.
-- `iot.telemetry.update` — Pushes smart-home state changes.
+### 5.2 Twilio + Gemini Live Outbound/Inbound Bridge (`services/orchestrator-daemon/comms/`)
+- **Escalation & Comms:** `twilio_gemini_bridge.py`, `audio_codec.py`, `channels.py`, and `notification_router.py`.
+- When critical events trigger while the user is away, the daemon initiates outbound PSTN calls (`/api/v1/voice/call`) or handles inbound calls (`/api/v1/voice/twilio/inbound`) and SMS (`/api/v1/comms/twilio/sms`), streaming bidirectional audio over `/ws/twilio/media/{call_id}` with Gemini Live and logging transcripts/tools to `voice_calls`.
+
+### 5.3 Dia Browser Extension (`apps/dia-extension`) & 3D Orb (`packages/nolan-orb`)
+- **Dia MV3 Extension:** Injects a Shadow DOM overlay (`Ctrl+Shift+N`) with `domPruner.ts` (PII-safe DOM pruning), `highlighter.ts`, `geminiInspector.ts`, and a React `SidePanelApp.tsx` connected to the daemon over `ws://127.0.0.1:8420/ws/dia` (`neon/dia_bridge.py`).
+- **3D Neural Sphere (`@nolan/orb-core`):** Audio-reactive Three.js / React Three Fiber orb with custom shaders and Web Audio worklets (`capture-processor.js`, `playback-processor.js`), embedded in both the HUD (`OrbView`, `NolanMiniOrb`) and Dia side panel.
+
+---
+
+## 6. MCP Ecosystem & OS Integrations
+
+### 6.1 Manifested MCP Servers (`packages/mcp-servers/servers_manifest.json`)
+| Server ID | Transport | Capabilities |
+| :--- | :--- | :--- |
+| `mcp-antigravity` | STDIO (`agy mcp serve`) | `read_file`, `edit_file`, `agy_cli_exec` |
+| `mcp-claude-code` | STDIO (`claude mcp serve`) | `worktree_create`, `worktree_exec` |
+| `mcp-academic-split` | STDIO | `fetch_canvas_rubric`, `dual_dispatch_synthesis`, `list_active_courses`, `list_upcoming_assignments`, `export_assignment_deliverable` |
+| `mcp-smart-home` | STDIO | `set_lighting` (brightness, Kelvin, RGB), `trigger_scene` (`DEEP_CODE`, `CINEMA`, `SLEEP`) |
+| `mcp-siri-bridge` | HTTP-SSE (`/api/v1/siri/webhook`) | `send_push_notification`, `set_ios_alarm` (HMAC-SHA256 iOS Shortcuts) |
+| `mcp-devtools` | STDIO | `git_status`, `github_create_pr`, `get_active_window` |
+| `mcp-workspace` | STDIO | `create_gdoc`, `list_calendar_events` |
+| `mcp-creative-media` | STDIO | `davinci_render_status`, `spotify_control`, `switch_audio_device`, `list_audio_devices` |
+
+### 6.2 Desktop & Workspace Integrations (`services/orchestrator-daemon/integrations/`, `telemetry/`, `workspace/`)
+- **GlazeWM (`glazewm.py`):** Window tiling presets (`POST /api/v1/glazewm/tile`).
+- **Screen & Window Telemetry (`screen_capture.py`, `window_tracker.py`, `hardware.py`):** Active foreground window detection, screen capture/OCR context, and CPU/RAM/GPU/disk telemetry.
+- **Git & Workspace (`git_engine.py`, `workspace_service.py`):** Live diff inspection, commit history, soft revert, project switching, file tree/preview, and artifact/zone listing.
+
+---
+
+## 7. Frontend HUD Specification (`apps/hud-frontend`)
+
+- **Shell (`page.tsx`):**
+  - `TopBar` (global status, active window/protocol indicators)
+  - `NavigationRail` (collapsible 220px/64px sidebar across 12 routes)
+  - `RightInspector` (contextual telemetry & permission inbox)
+  - `ContextualVoiceDock` & `AcousticVoiceBar` (live Web Audio mic analyser)
+  - `ApprovalModal`, `SpotlightCommandBar`, `FilePreviewModal`, `McpExplorerModal`
+- **12 Route Views (`apps/hud-frontend/src/components/views/`):**
+  1. `OverviewView` — Mission overview, active telemetry, and quick actions
+  2. `OrbView` — Full-viewport 3D Nolan Neural Sphere & voice state
+  3. `CommandView` — Central command stream, model badges, and live diffs
+  4. `AutonomyView` — Hook rules, presence state, watchers, and run history
+  5. `RunsView` — Live Hydrogen/Neon DAG visualizer and execution trace
+  6. `ProjectsView` — Antigravity-style workspace sidebar, file tree, and `CodeDiffViewer`
+  7. `StudyView` — `AcademicSplitDeck` (Canvas rubric + Gemini/ChatGPT side-by-side)
+  8. `EnvironmentView` — `LightingMatrix`, scene presets, and GlazeWM tiling
+  9. `AgentsView` — Model matrix, token ledger, and Neon worker profiles
+  10. `MemoryView` — `MemoryVault` searchable episodic memory explorer
+  11. `IntegrationsView` — MCP server pool, Dia extension, Siri, and Twilio status
+  12. `SettingsView` — DPAPI credentials, voice providers, and system health
+- **Design System (`design/tokens.json`):** DTCG 3-tier tokens (`primitive`, `semantic`, `component`) built on brand-tinted OKLCH palettes (`arc-cyan`, `armor-gold`, `forged-carbon`).
+
+---
+
+## 8. Security, Permission Architecture & Guardrails
+
+### 8.1 Four-Tier Permission Matrix (`services/orchestrator-daemon/security/permission_engine.py`)
+| Tier | Risk Level | Trigger Examples | Enforcement |
+| :--- | :--- | :--- | :--- |
+| **Tier 0** | Safe (Green) | Read-only queries, file reads, local IoT state | **Auto-Execute**; logged to `permission_audit_log`. |
+| **Tier 1** | Soft (Blue) | `create_draft`, `stage_file`, `write_branch`, `add_task`, `antigravity_edit` | **Soft Execute + Undo Stack**; 1-click revert. |
+| **Tier 2** | Amber (Medium-High) | `send_email`, `git_push`, `modify_calendar`, `npm_install`, `pip_install`, `execute_terminal`, `overwrite_file` | **Explicit HITL Gate**; pauses worker/DAG until resolved via `POST /api/v1/permissions/{gate_id}/resolve`. |
+| **Tier 3** | Critical (Red) | `delete`, `drop`, `destroy`, `format`, `unlock_door`, `transfer_funds`, `rm -rf`, `DROP TABLE` | **Hard Block / 2FA Gate**; blocked by default and strictly forbidden in autonomous hooks. |
+
+### 8.2 Hard Boundary Controls
+- **Path Sandboxing (`path_sandbox.py`):** Restricts file operations to whitelisted workspace roots.
+- **Secret Scrubber (`secret_scrubber.py`):** Regex and entropy scanner replaces detected credentials with `__JARVIS_SECRET_REDACTED__` prior to external dispatch.
+- **DPAPI Credential Vault (`keyring_bridge.py`):** Hardware-bound Windows DPAPI encryption for API keys and tokens (`.\nolan.ps1 set-key <KEY> <VAL>`).
+- **Emergency Abort:** `POST /api/v1/abort` halts active streams and tasks.
+
+---
+
+## 9. Database Schema (SQLite3 WAL — `services/orchestrator-daemon/database/schema.sql`)
+
+| Table | Purpose |
+| :--- | :--- |
+| `sessions` | Active session ID, `started_at`, `active_protocol`, `active_repo_path`. |
+| `messages` | Conversation log (`USER`, `JARVIS`, `SUBAGENT`; modes `VOICE`, `TEXT`, `FILE`, `SIRI`). |
+| `dag_executions` | Hydrogen intent JSON, DAG structure JSON, status, `execution_time_ms`. |
+| `subagent_tasks` | Per-node `model_target`, `tokens_in`, `tokens_out`, `latency_ms`, `result_summary`. |
+| `permission_audit_log` | Tier, `mcp_server`, `tool_name`, `payload_preview`, `resolution` (`AUTO`, `APPROVED`, `DENIED`, `REVERTED`). |
+| `episodic_memories` | Namespaced long-term facts with `confidence_score`. |
+| `iot_entity_cache` | Cached smart-home entities, domains, friendly names, and `state_json`. |
+| `hooks` / `hook_runs` | Declarative trigger rules, cooldowns, `only_when_away`, and execution audit history. |
+| `notifications` | Severity, title/body, source hook/gate ID, delivery channels, and `ack_status`. |
+| `voice_calls` | Twilio `call_sid`, direction, `to_number`, status, `transcript_json`, `tools_invoked_json`, duration. |
+| `watcher_state` | Per-watcher cursor JSON, status, `error_count`, `events_emitted`, `last_poll_at`. |
+| `semantic_cache` | Namespaced prompt cache with `est_tokens` and TTL `expires_at`. |
+| `token_usage_ledger` | Per-call token accounting, `cache_hit`, and `tokens_saved`. |
+
+---
+
+## 10. Daemon REST & WebSocket API (`http://127.0.0.1:8420`)
+
+### 10.1 Core, Neon & Permissions
+- `GET /health`, `WS /ws/hud`, `WS /ws/dia`
+- `POST /api/v1/command`, `POST /api/v1/abort`
+- `POST /api/v1/neon/dispatch`, `GET /api/v1/neon/skills`, `GET /api/v1/neon/tools`
+- `POST /api/v1/permissions/{gate_id}/resolve`
+- `POST /api/v1/protocols/{protocol_id}/trigger`
+- `GET /api/v1/hydrogen/budget`, `POST /api/v1/context/slice`
+
+### 10.2 Autonomy, Watchers & Notifications
+- `GET /api/v1/autonomy/status`, `POST /api/v1/autonomy/pause`, `POST /api/v1/autonomy/presence`
+- `GET /api/v1/hooks`, `POST /api/v1/hooks`, `DELETE /api/v1/hooks/{hook_id}`
+- `POST /api/v1/hooks/{hook_id}/toggle`, `POST /api/v1/hooks/{hook_id}/trigger`, `POST /api/v1/hooks/{hook_id}/snooze`
+- `POST /api/v1/hooks/webhook/{hook_id}`, `GET /api/v1/hooks/runs`
+- `GET /api/v1/watchers`, `POST /api/v1/watchers/{watcher_name}/poll`
+- `GET /api/v1/notifications`, `POST /api/v1/notifications/{notification_id}/ack`, `POST /api/v1/notifications/test`
+
+### 10.3 Voice, Twilio, Siri & Gemini Web
+- `GET /api/v1/voice/providers`, `POST /api/v1/voice/provider`
+- `POST /api/v1/voice/auto_edit`, `POST /api/v1/voice/transcribe`, `POST /api/v1/voice/ephemeral_token`
+- `GET /api/v1/voice/calls`, `POST /api/v1/voice/call`, `POST /api/v1/voice/twilio/inbound`, `POST /api/v1/comms/twilio/sms`, `WS /ws/twilio/media/{call_id}`
+- `GET /api/v1/voice/gemini_web/status`, `POST /api/v1/voice/gemini_web/send`, `POST /api/v1/voice/gemini_web/auth`
+- `POST /api/v1/siri/webhook`
+
+### 10.4 Workspace, MCP, IoT, Telemetry & Connectors
+- `GET /api/v1/workspace/projects`, `POST /api/v1/workspace/projects/select`, `POST /api/v1/workspace/projects/open`
+- `GET /api/v1/workspace/tree`, `GET /api/v1/workspace/file`, `GET /api/v1/workspace/artifacts`, `GET /api/v1/workspace/tasks/history`, `GET /api/v1/workspace/academic`, `GET /api/v1/workspace/zones`
+- `GET /api/v1/mcp/servers`, `POST /api/v1/mcp/{server_name}/call`, `GET /mcp/tools`, `POST /mcp/tools/call`
+- `GET /api/v1/telemetry/iot`, `POST /api/v1/telemetry/iot/lighting`, `GET /api/v1/telemetry/hardware`, `GET /api/v1/telemetry/active_window`
+- `GET /api/v1/git/diff`, `GET /api/v1/git/commits`, `POST /api/v1/git/revert`
+- `POST /api/v1/context/screen`, `POST /api/v1/glazewm/tile`
+- `GET /api/v1/memories`, `POST /api/v1/memories`, `DELETE /api/v1/memories/{mem_id}`
+- `GET /api/v1/credentials/status`, `POST /api/v1/credentials/{key_name}`
+- `GET /api/v1/connectors/health`, `POST /api/v1/connectors/gemini_auth_window`, `POST /api/v1/connectors/antigravity/inject_hooks`, `POST /hooks/antigravity`
+
+---
+
+## 11. Desktop CLI & Deployment (`nolan.ps1`)
+
+Operational lifecycle on Windows 11 is managed via `.\nolan.ps1`:
+- **Lifecycle:** `launch` (1-click daemon + HUD + native window), `start`, `stop`, `status`, `shortcut`.
+- **24/7 Service & Remote Access:** `install-service`, `uninstall-service`, `tunnel [cloudflared]`.
+- **Security & Diagnostics:** `set-key <KEY> <VAL>`, `test`, `call-test [reason]`, `hooks`, `budget`, `mcps`, `siri`, `tile`.
+- Full deployment instructions are maintained in [PRODUCTION_DEPLOYMENT_GUIDE.md](file:///c:/Users/hares/OneDrive/Desktop/CS_Projects/CustomJarvisConnector/docs/PRODUCTION_DEPLOYMENT_GUIDE.md).
+
+---
+
+## 12. Known Gaps & Roadmap
+
+1. **Brand Consolidation:** Complete the transition of remaining internal `JARVIS` symbols (`jarvis.ps1`, `jarvis_local.db`, `useJarvisHudStore`, `__JARVIS_SECRET_REDACTED__`, and `design/tokens.json` metadata) to `NOLAN` or formally document dual-naming compatibility.
+2. **Vector Memory Upgrade:** Migrate `episodic_memories` and `semantic_cache` from SQLite3 text storage to `sqlite-vec` or PostgreSQL 16 + `pgvector` when scaling beyond single-workstation memory sizes.
+3. **Unified Verification Gate:** Maintain green CI across `services/orchestrator-daemon/tests/`, `packages/hydrogen-router/tests/`, `packages/mcp-servers/tests/`, `packages/voice-pipeline/tests/`, `packages/nolan-orb/tests/`, `apps/dia-extension/tests/`, and `apps/hud-frontend` (`tsc --noEmit` + `next build`).

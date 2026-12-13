@@ -245,9 +245,22 @@ class HydrogenRouter:
     def __init__(self):
         self.cache = SemanticVectorCache()
         self.degraded_budget_mode = False
+        self.homelab_available = False
+        self.routing_policy = "LOCAL_FIRST"  # LOCAL_FIRST | HYBRID_BALANCED | CLOUD_ONLY
 
     def set_budget_degraded(self, degraded: bool):
         self.degraded_budget_mode = degraded
+
+    def set_homelab_state(self, available: bool, policy: str = "LOCAL_FIRST"):
+        self.homelab_available = available
+        self.routing_policy = policy
+
+    def _should_use_homelab_for_domain(self, domain: str) -> bool:
+        if not self.homelab_available or self.routing_policy == "CLOUD_ONLY":
+            return False
+        if self.routing_policy == "HYBRID_BALANCED" and domain in {"engineering", "architecture"}:
+            return False
+        return True
 
     def select_capabilities(self, domain: str) -> Dict[str, List[str]]:
         return DOMAIN_CAPABILITY_MAP.get(domain, DOMAIN_CAPABILITY_MAP["conversational"])
@@ -299,11 +312,13 @@ class HydrogenRouter:
             and not any(k in prompt_lower for k in ["refactor", "architect", "implement", "build", "schema", "test"])
         )
 
+        use_homelab = False
         if is_academic:
             domain = "academic"
             complexity = 7
             cascade_tier = 1 if is_degraded else 2
-            models = [ModelTarget.AGY_FLASH] if is_degraded else [ModelTarget.GEMINI_PRO, ModelTarget.CHATGPT]
+            use_homelab = self._should_use_homelab_for_domain(domain)
+            models = [ModelTarget.HOMELAB_QWEN] if use_homelab else ([ModelTarget.AGY_FLASH] if is_degraded else [ModelTarget.GEMINI_PRO, ModelTarget.CHATGPT])
         elif is_micro_edit:
             domain = "engineering_micro"
             complexity = 4
@@ -313,12 +328,14 @@ class HydrogenRouter:
             domain = "engineering"
             complexity = 8
             cascade_tier = 1 if is_degraded else 2
-            models = [ModelTarget.AGY_FLASH] if is_degraded else [ModelTarget.ARGON, ModelTarget.CLAUDE, ModelTarget.AGY_FLASH]
+            use_homelab = self._should_use_homelab_for_domain(domain)
+            models = [ModelTarget.HOMELAB_QWEN] if use_homelab else ([ModelTarget.AGY_FLASH] if is_degraded else [ModelTarget.ARGON, ModelTarget.CLAUDE, ModelTarget.AGY_FLASH])
         elif is_autonomy:
             domain = "autonomy"
             complexity = 4
             cascade_tier = 1
-            models = [ModelTarget.HYDROGEN, ModelTarget.AGY_FLASH]
+            use_homelab = self._should_use_homelab_for_domain(domain)
+            models = [ModelTarget.HOMELAB_QWEN] if use_homelab else [ModelTarget.HYDROGEN, ModelTarget.AGY_FLASH]
         elif is_iot:
             domain = "iot"
             complexity = 2
@@ -333,7 +350,8 @@ class HydrogenRouter:
             domain = "conversational"
             complexity = 3
             cascade_tier = 1 if is_degraded else 2
-            models = [ModelTarget.AGY_FLASH] if is_degraded else [ModelTarget.ARGON]
+            use_homelab = self._should_use_homelab_for_domain(domain)
+            models = [ModelTarget.HOMELAB_QWEN] if use_homelab else ([ModelTarget.AGY_FLASH] if is_degraded else [ModelTarget.ARGON])
 
         caps = self.select_capabilities("engineering" if domain == "engineering_micro" else domain)
         return {
@@ -342,6 +360,8 @@ class HydrogenRouter:
             "complexity": complexity,
             "cascade_tier": cascade_tier,
             "recommended_models": models,
+            "worker_node": "HOMELAB_QWEN" if use_homelab else ("LOCAL_PC" if cascade_tier == 0 else "CLOUD"),
+            "routing_policy": self.routing_policy,
             "capabilities": caps,
             "budget_degraded": is_degraded,
             "latency_ms": round(max(0.5, (time.perf_counter() - start) * 1000), 2),

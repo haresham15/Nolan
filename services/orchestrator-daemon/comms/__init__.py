@@ -7,6 +7,7 @@ from .channels import (
 )
 from .notification_router import NotificationRouter
 from .twilio_gemini_bridge import TwilioGeminiCallBridge
+from .gemini_live_session import GeminiLiveSessionManager, gemini_live_session
 
 __all__ = [
     "TwilioGeminiAudioCodec",
@@ -16,4 +17,6 @@ __all__ = [
     "TwilioSmsChannel",
     "NotificationRouter",
     "TwilioGeminiCallBridge",
+    "GeminiLiveSessionManager",
+    "gemini_live_session",
 ]
