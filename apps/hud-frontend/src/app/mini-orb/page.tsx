@@ -14,6 +14,7 @@ export default function MiniOrbWindowPage() {
     const tauri = (window as any).__TAURI__;
     let cancelled = false;
     let unlistenKill: (() => void) | undefined;
+    let unlistenVoice: (() => void) | undefined;
 
     if (tauri?.event?.listen) {
       tauri.event
@@ -39,11 +40,25 @@ export default function MiniOrbWindowPage() {
           }
         })
         .catch(() => {});
+
+      tauri.event
+        .listen("shortcut:voice:listen", () => {
+          useNolanHudStore.getState().requestVoiceToggle({ emitTauri: false });
+        })
+        .then((fn: () => void) => {
+          if (cancelled) {
+            fn();
+          } else {
+            unlistenVoice = fn;
+          }
+        })
+        .catch(() => {});
     }
 
     return () => {
       cancelled = true;
       unlistenKill?.();
+      unlistenVoice?.();
     };
   }, []);
 

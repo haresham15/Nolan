@@ -79,4 +79,38 @@ describe("BottomTelemetryBar shared voice-capture toggle", () => {
       detail: { active: false },
     });
   });
+
+  it("updates voiceState and voiceCaptureActive without invoking trigger_push_to_talk when emitTauri is false", () => {
+    const dispatchEvent = vi.fn();
+    const invoke = vi.fn().mockResolvedValue(undefined);
+    class MockCustomEvent {
+      type: string;
+      detail: unknown;
+      constructor(type: string, init?: { detail?: unknown }) {
+        this.type = type;
+        this.detail = init?.detail;
+      }
+    }
+
+    vi.stubGlobal("CustomEvent", MockCustomEvent);
+    vi.stubGlobal("window", {
+      dispatchEvent,
+      __TAURI__: { core: { invoke } },
+    });
+
+    useNolanHudStore.getState().requestVoiceToggle({ emitTauri: false });
+
+    const afterStart = useNolanHudStore.getState();
+    expect(afterStart.voiceState).toBe("listening");
+    expect(afterStart.voiceCaptureActive).toBe(true);
+    expect(afterStart.pendingVoiceToggle).toBe(true);
+    expect(invoke).not.toHaveBeenCalled();
+
+    useNolanHudStore.getState().requestVoiceToggle({ emitTauri: false });
+
+    const afterStop = useNolanHudStore.getState();
+    expect(afterStop.voiceState).toBe("idle");
+    expect(afterStop.voiceCaptureActive).toBe(false);
+    expect(invoke).not.toHaveBeenCalled();
+  });
 });

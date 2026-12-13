@@ -78,6 +78,32 @@ export function BottomTelemetryBar() {
     };
   }, [emergencyAbort]);
 
+  useEffect(() => {
+    const tauri = (window as any).__TAURI__;
+    if (!tauri?.event?.listen) return;
+
+    let cancelled = false;
+    let unlistenVoice: (() => void) | undefined;
+
+    tauri.event
+      .listen("shortcut:voice:listen", () => {
+        useNolanHudStore.getState().requestVoiceToggle({ emitTauri: false });
+      })
+      .then((fn: () => void) => {
+        if (cancelled) {
+          fn();
+        } else {
+          unlistenVoice = fn;
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      unlistenVoice?.();
+    };
+  }, []);
+
   const isMicActive =
     voiceCaptureActive || voiceState === "listening" || voiceState === "speaking";
 

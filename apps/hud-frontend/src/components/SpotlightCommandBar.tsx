@@ -350,31 +350,36 @@ export function SpotlightCommandBar() {
 
     window.addEventListener("keydown", handleKeyDown);
 
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [spotlightOpen, setSpotlightOpen]);
+
+  useEffect(() => {
     const tauri = (window as any).__TAURI__;
+    if (!tauri?.event?.listen) return;
+
     let cancelled = false;
     let unlistenSpotlight: (() => void) | undefined;
 
-    if (tauri?.event?.listen) {
-      tauri.event
-        .listen("shortcut:spotlight:toggle", () => {
-          setSpotlightOpen(!useNolanHudStore.getState().spotlightOpen);
-        })
-        .then((fn: () => void) => {
-          if (cancelled) {
-            fn();
-          } else {
-            unlistenSpotlight = fn;
-          }
-        })
-        .catch(() => {});
-    }
+    tauri.event
+      .listen("shortcut:spotlight:toggle", () => {
+        setSpotlightOpen(!useNolanHudStore.getState().spotlightOpen);
+      })
+      .then((fn: () => void) => {
+        if (cancelled) {
+          fn();
+        } else {
+          unlistenSpotlight = fn;
+        }
+      })
+      .catch(() => {});
 
     return () => {
       cancelled = true;
       unlistenSpotlight?.();
-      window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [spotlightOpen, setSpotlightOpen]);
+  }, [setSpotlightOpen]);
 
   const entries = useMemo(
     () => filterSpotlightEntries(query, projects, capabilities),

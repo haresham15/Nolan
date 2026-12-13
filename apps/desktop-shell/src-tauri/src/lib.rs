@@ -95,12 +95,17 @@ fn trigger_quick_command(app: tauri::AppHandle) {
 }
 
 #[tauri::command]
-fn trigger_push_to_talk(app: tauri::AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.emit("shortcut:voice:listen", ());
+fn trigger_push_to_talk(app: tauri::AppHandle, caller: tauri::WebviewWindow) {
+    let caller_label = caller.label();
+    if caller_label != "main" {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.emit("shortcut:voice:listen", ());
+        }
     }
-    if let Some(mini_orb) = app.get_webview_window("mini-orb") {
-        let _ = mini_orb.emit("shortcut:voice:listen", ());
+    if caller_label != "mini-orb" {
+        if let Some(mini_orb) = app.get_webview_window("mini-orb") {
+            let _ = mini_orb.emit("shortcut:voice:listen", ());
+        }
     }
 }
 
@@ -156,7 +161,17 @@ pub fn run() {
         .setup(|app| {
             // Position floating Mini-Orb in the bottom-right corner of the primary monitor
             if let Some(mini_orb) = app.get_webview_window("mini-orb") {
-                if let Ok(Some(monitor)) = mini_orb.current_monitor().or_else(|_| app.primary_monitor()) {
+                #[cfg(debug_assertions)]
+                if let Ok(dev_url) = tauri::Url::parse("http://localhost:3000/mini-orb") {
+                    let _ = mini_orb.navigate(dev_url);
+                }
+
+                if let Some(monitor) = mini_orb
+                    .current_monitor()
+                    .ok()
+                    .flatten()
+                    .or_else(|| app.primary_monitor().ok().flatten())
+                {
                     let scale = monitor.scale_factor();
                     let pos = monitor.position();
                     let size = monitor.size();
@@ -174,6 +189,11 @@ pub fn run() {
 
             // Ensure click-through perimeter overlay starts hidden and ignores all cursor events
             if let Some(perimeter) = app.get_webview_window("perimeter") {
+                #[cfg(debug_assertions)]
+                if let Ok(dev_url) = tauri::Url::parse("http://localhost:3000/perimeter") {
+                    let _ = perimeter.navigate(dev_url);
+                }
+
                 let _ = perimeter.set_ignore_cursor_events(true);
                 let _ = perimeter.hide();
             }
@@ -251,6 +271,9 @@ pub fn run() {
                             let _ = window.show();
                             let _ = window.set_focus();
                             let _ = window.emit("shortcut:voice:listen", ());
+                        }
+                        if let Some(mini_orb) = app.get_webview_window("mini-orb") {
+                            let _ = mini_orb.emit("shortcut:voice:listen", ());
                         }
                     }
                     "scene_sprint" => {

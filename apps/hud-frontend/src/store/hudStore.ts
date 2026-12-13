@@ -537,7 +537,7 @@ interface JarvisHudState {
   setVoiceState: (state: "idle" | "listening" | "thinking" | "speaking" | "interrupted") => void;
   setVoiceCaptureActive: (active: boolean) => void;
   consumePendingVoiceToggle: () => void;
-  requestVoiceToggle: () => void;
+  requestVoiceToggle: (opts?: { emitTauri?: boolean }) => void;
   setSttEngine: (engine: "WISPR_FLOW" | "FASTER_WHISPER") => void;
   switchSttEngine: (engine: "WISPR_FLOW" | "FASTER_WHISPER") => Promise<void>;
   addMessage: (msg: ChatMessage) => void;
@@ -1073,7 +1073,8 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
   setVoiceState: (state) => set({ voiceState: state }),
   setVoiceCaptureActive: (active) => set({ voiceCaptureActive: active }),
   consumePendingVoiceToggle: () => set({ pendingVoiceToggle: false }),
-  requestVoiceToggle: () => {
+  requestVoiceToggle: (opts?: { emitTauri?: boolean }) => {
+    const emitTauri = opts?.emitTauri ?? true;
     const state = get();
     const currentlyActive =
       state.voiceCaptureActive ||
@@ -1105,7 +1106,7 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
           })
         );
       }
-      if ((window as any).__TAURI__?.core?.invoke) {
+      if (emitTauri && (window as any).__TAURI__?.core?.invoke) {
         void (window as any).__TAURI__.core.invoke("trigger_push_to_talk").catch(() => {});
       }
     }
