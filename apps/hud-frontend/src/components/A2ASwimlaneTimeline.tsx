@@ -80,6 +80,40 @@ export function formatArtifactUriLabel(uri: string): string {
   return segments[segments.length - 1] || uri;
 }
 
+export interface RevertFeedbackState {
+  ok: boolean;
+  message: string;
+}
+
+/**
+ * Converts a thread-revert response payload into a typed status banner state.
+ */
+export function resolveRevertFeedback(
+  res?: { success?: boolean; summary?: string; error?: string } | null
+): RevertFeedbackState {
+  if (res && res.success === false) {
+    return {
+      ok: false,
+      message: res.error || "Revert failed",
+    };
+  }
+  return {
+    ok: true,
+    message: res?.summary || "Thread reverted",
+  };
+}
+
+/**
+ * Converts a rejected thread-revert promise error into a typed failure status.
+ */
+export function resolveRevertError(err: unknown): RevertFeedbackState {
+  const msg = err instanceof Error ? err.message : String(err);
+  return {
+    ok: false,
+    message: msg || "Revert failed",
+  };
+}
+
 interface A2ASwimlaneTimelineProps {
   messages?: A2AMessage[];
   onRevertThread?: (threadId: string) => Promise<unknown>;
@@ -97,7 +131,7 @@ export function A2ASwimlaneTimeline({
   const threadUndoHistory = useNolanHudStore((s) => s.threadUndoHistory);
 
   const [revertingId, setRevertingId] = useState<string | null>(null);
-  const [revertFeedback, setRevertFeedback] = useState<Record<string, string>>({});
+  const [revertFeedback, setRevertFeedback] = useState<Record<string, RevertFeedbackState>>({});
   const [refreshing, setRefreshing] = useState(false);
 
   const messages = propMessages ?? storeMessages;
@@ -131,17 +165,15 @@ export function A2ASwimlaneTimeline({
     try {
       const fn = onRevertThread ?? storeRevertThread;
       const res = (await fn(threadId)) as { success?: boolean; summary?: string; error?: string } | undefined;
-      if (res && res.success === false) {
-        setRevertFeedback((prev) => ({
-          ...prev,
-          [threadId]: res.error || "Revert failed",
-        }));
-      } else {
-        setRevertFeedback((prev) => ({
-          ...prev,
-          [threadId]: res?.summary || "Thread reverted",
-        }));
-      }
+      setRevertFeedback((prev) => ({
+        ...prev,
+        [threadId]: resolveRevertFeedback(res),
+      }));
+    } catch (err) {
+      setRevertFeedback((prev) => ({
+        ...prev,
+        [threadId]: resolveRevertError(err),
+      }));
     } finally {
       setRevertingId(null);
     }
@@ -188,9 +220,12 @@ export function A2ASwimlaneTimeline({
             );
             const latestHop = hops[hops.length - 1];
             const hasEscalation = hops.some((h) => h.performative === "ESCALATE");
-            const wasReverted =
-              Boolean(revertFeedback[threadId]) ||
-              threadUndoHistory.some((rec) => rec.thread_id === threadId && rec.success);
+            const feedback = revertFeedback[threadId];
+            const historyReverted = threadUndoHistory.some(
+              (rec) => rec.thread_id === threadId && rec.success
+            );
+            const displayFeedback: RevertFeedbackState | null =
+              feedback ?? (historyReverted ? { ok: true, message: "Reverted" } : null);
 
             return (
               <div
@@ -219,10 +254,18 @@ export function A2ASwimlaneTimeline({
                         Escalated
                       </span>
                     )}
-                    {wasReverted && (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-mono text-emerald-300">
-                        <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        {revertFeedback[threadId] || "Reverted"}
+                    {displayFeedback && (
+                      <span
+                        className={`inline-flex items-center gap-1 text-[11px] font-mono ${
+                          displayFeedback.ok ? "text-emerald-300" : "text-[#FF4D1C]"
+                        }`}
+                      >
+                        {displayFeedback.ok ? (
+                          <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        ) : (
+                          <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
+                        )}
+                        {displayFeedback.message}
                       </span>
                     )}
                   </div>

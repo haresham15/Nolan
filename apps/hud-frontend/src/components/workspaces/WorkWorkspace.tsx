@@ -364,7 +364,10 @@ export function WorkWorkspace() {
               <div className="space-y-2 pt-2 border-t border-white/10">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
                   <span className="text-[#00E5FF]">
-                    Symbols: {sliceResult.symbols.length > 0 ? sliceResult.symbols.join(", ") : "none"}
+                    Symbols:{" "}
+                    {(sliceResult.symbols ?? []).length > 0
+                      ? (sliceResult.symbols ?? []).join(", ")
+                      : "none"}
                   </span>
                   {typeof sliceResult.compression_ratio_pct === "number" && (
                     <span className="text-emerald-300">

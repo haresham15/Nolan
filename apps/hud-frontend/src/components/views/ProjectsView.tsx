@@ -44,6 +44,36 @@ export interface AstContextSliceResult {
   original_length?: number;
   compressed_length?: number;
   compression_ratio_pct?: number;
+  error?: string;
+}
+
+/**
+ * Normalizes POST /api/v1/context/slice payloads and surfaces success:false errors safely.
+ */
+export function normalizeAstSliceResponse(raw: unknown): {
+  result: AstContextSliceResult | null;
+  error: string | null;
+} {
+  if (!raw || typeof raw !== "object") {
+    return { result: null, error: "Invalid AST context slice response." };
+  }
+  const data = raw as Partial<AstContextSliceResult>;
+  const normalized: AstContextSliceResult = {
+    success: data.success !== false,
+    symbols: Array.isArray(data.symbols) ? data.symbols : [],
+    compressed_code: typeof data.compressed_code === "string" ? data.compressed_code : "",
+    original_length: data.original_length,
+    compressed_length: data.compressed_length,
+    compression_ratio_pct: data.compression_ratio_pct,
+    error: data.error,
+  };
+  if (data.success === false) {
+    return {
+      result: normalized,
+      error: data.error || "AST context slice failed (syntax or parser error).",
+    };
+  }
+  return { result: normalized, error: null };
 }
 
 const DAEMON_BASE = "http://127.0.0.1:8420";
@@ -97,9 +127,13 @@ export function useAstContextSlice(baseUrl = DAEMON_BASE) {
         if (!res.ok) {
           throw new Error(`AST slice failed with HTTP ${res.status}`);
         }
-        const data = (await res.json()) as AstContextSliceResult;
-        setSliceResult(data);
-        return data;
+        const raw = await res.json();
+        const { result, error: payloadError } = normalizeAstSliceResponse(raw);
+        if (payloadError) {
+          setError(payloadError);
+        }
+        setSliceResult(result);
+        return result;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         setError(msg);
