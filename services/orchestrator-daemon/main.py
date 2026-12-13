@@ -470,6 +470,8 @@ async def execute_command(req: CommandRequest):
 
 @app.post("/api/v1/abort")
 async def emergency_abort_agents():
+    # Trigger synchronous abort signal first so any OS input injection halts immediately (< 50ms)
+    permission_engine.trigger_abort()
     abort_stats = await dag_executor.abort_all()
     payload = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
