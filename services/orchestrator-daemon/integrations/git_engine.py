@@ -134,7 +134,7 @@ class GitEngine:
                     "error": verify.stderr.strip() or f"Snapshot ref '{clean_ref}' not found.",
                 }
             proc = subprocess.run(
-                ["git", "checkout", clean_ref, "--", "."],
+                ["git", "restore", f"--source={clean_ref}", "--worktree", "--", "."],
                 cwd=self.repo_path,
                 capture_output=True,
                 text=True,
@@ -144,7 +144,7 @@ class GitEngine:
                 return {
                     "success": False,
                     "ref": clean_ref,
-                    "error": proc.stderr.strip() or "git checkout from snapshot ref failed",
+                    "error": proc.stderr.strip() or "git restore from snapshot ref failed",
                 }
             return {"success": True, "ref": clean_ref}
         except Exception as e:
@@ -155,7 +155,9 @@ class GitEngine:
         clean_ref = (branch_or_ref or "HEAD").strip()
         if not self._is_safe_git_arg(clean_ref):
             return {"success": False, "error": "Invalid branch or ref for worktree."}
-        target = worktree_dir or str(Path(tempfile.gettempdir()) / f"nolan_wt_{uuid.uuid4().hex[:10]}")
+        target = (worktree_dir or str(Path(tempfile.gettempdir()) / f"nolan_wt_{uuid.uuid4().hex[:10]}")).strip()
+        if not self._is_safe_git_arg(target):
+            return {"success": False, "error": "Invalid worktree directory path."}
         try:
             proc = subprocess.run(
                 ["git", "worktree", "add", "--detach", target, clean_ref],

@@ -910,17 +910,25 @@ class LocalDatabase:
                     "SELECT * FROM thread_snapshots WHERE thread_id = ? AND reverted = 0 ORDER BY created_at ASC, rowid ASC",
                     (thread_id,),
                 ).fetchall()
-            return [
-                {
-                    "id": r["id"],
-                    "thread_id": r["thread_id"],
-                    "repo_path": r["repo_path"],
-                    "snapshot": json.loads(r["snapshot_json"] or "{}"),
-                    "reverted": bool(r["reverted"]),
-                    "created_at": r["created_at"],
-                }
-                for r in rows
-            ]
+            parsed_rows: List[Dict[str, Any]] = []
+            for r in rows:
+                try:
+                    snap_obj = json.loads(r["snapshot_json"] or "{}")
+                    if not isinstance(snap_obj, dict):
+                        snap_obj = {}
+                except Exception:
+                    snap_obj = {"corrupt": True}
+                parsed_rows.append(
+                    {
+                        "id": r["id"],
+                        "thread_id": r["thread_id"],
+                        "repo_path": r["repo_path"],
+                        "snapshot": snap_obj,
+                        "reverted": bool(r["reverted"]),
+                        "created_at": r["created_at"],
+                    }
+                )
+            return parsed_rows
 
     def mark_thread_reverted(self, thread_id: str, snapshot_id: Optional[str] = None) -> bool:
         with self._write_lock, self._get_connection() as conn:

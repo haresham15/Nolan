@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+import pytest
 
 daemon_dir = Path(__file__).resolve().parent.parent
 root_dir = daemon_dir.parent.parent
@@ -14,8 +15,13 @@ sys.path.insert(0, str(root_dir / "packages" / "contracts" / "python"))
 
 from database.db import LocalDatabase
 from integrations.git_engine import GitEngine
+from security.path_sandbox import PathSandbox
 from security.permission_engine import PermissionEngine
 from security.time_travel import ThreadTimeTravelManager
+
+
+def _tmp_sandbox(tmp_path: Path) -> PathSandbox:
+    return PathSandbox(allowed_roots=[str(tmp_path)], allow_temp=True)
 
 
 def test_thread_snapshot_and_revert_restores_files(tmp_path):
@@ -24,7 +30,11 @@ def test_thread_snapshot_and_revert_restores_files(tmp_path):
     f_new = tmp_path / "created_by_agent.py"
 
     test_db = LocalDatabase(str(tmp_path / "tt_basic.db"))
-    mgr = ThreadTimeTravelManager(database=test_db, perms=PermissionEngine())
+    mgr = ThreadTimeTravelManager(
+        database=test_db,
+        perms=PermissionEngine(),
+        path_sandbox=_tmp_sandbox(tmp_path),
+    )
     snap_id = mgr.capture_file_snapshots(
         "thread_99",
         [str(f1), str(f_new)],
@@ -50,7 +60,11 @@ def test_reverse_chronological_multi_snapshot_revert(tmp_path):
     f_a.write_text("v1", encoding="utf-8")
 
     test_db = LocalDatabase(str(tmp_path / "tt_multi.db"))
-    mgr = ThreadTimeTravelManager(database=test_db, perms=PermissionEngine())
+    mgr = ThreadTimeTravelManager(
+        database=test_db,
+        perms=PermissionEngine(),
+        path_sandbox=_tmp_sandbox(tmp_path),
+    )
 
     # Step 1: a.py existed as v1, b.py did not exist
     s1 = mgr.capture_file_snapshots("thread_multi", [str(f_a), str(f_b)])
@@ -78,7 +92,11 @@ def test_binary_safe_snapshot_and_restore(tmp_path):
     bin_file.write_bytes(original_bytes)
 
     test_db = LocalDatabase(str(tmp_path / "tt_bin.db"))
-    mgr = ThreadTimeTravelManager(database=test_db, perms=PermissionEngine())
+    mgr = ThreadTimeTravelManager(
+        database=test_db,
+        perms=PermissionEngine(),
+        path_sandbox=_tmp_sandbox(tmp_path),
+    )
     mgr.capture_file_snapshots("thread_bin", [str(bin_file)])
 
     bin_file.write_bytes(b"corrupted-utf8-text")
@@ -92,7 +110,11 @@ def test_ui_actions_and_permission_undo_stack_entry(tmp_path):
     target.write_text("before", encoding="utf-8")
 
     perms = PermissionEngine()
-    mgr = ThreadTimeTravelManager(database=None, perms=perms)
+    mgr = ThreadTimeTravelManager(
+        database=None,
+        perms=perms,
+        path_sandbox=_tmp_sandbox(tmp_path),
+    )
     ui_actions = [
         {"action": "click", "target": "EditorTab"},
         {"action": "type_draft", "text": "draft"},
@@ -122,7 +144,11 @@ def test_already_reverted_and_missing_thread_handling(tmp_path):
     f1.write_text("init", encoding="utf-8")
 
     test_db = LocalDatabase(str(tmp_path / "tt_once.db"))
-    mgr = ThreadTimeTravelManager(database=test_db, perms=PermissionEngine())
+    mgr = ThreadTimeTravelManager(
+        database=test_db,
+        perms=PermissionEngine(),
+        path_sandbox=_tmp_sandbox(tmp_path),
+    )
 
     missing_res = mgr.revert_thread("thread_does_not_exist")
     assert missing_res["success"] is False
@@ -140,7 +166,106 @@ def test_already_reverted_and_missing_thread_handling(tmp_path):
     assert "error" in second
 
 
-def test_git_engine_snapshot_ref_and_temp_worktree(tmp_path):
+def test_sandbox_and_size_guards(tmp_path):
+    mgr = ThreadTimeTravelManager(
+        database=None,
+        perms=PermissionEngine(),
+        max_file_bytes=16,
+    )
+    # Default sandbox rejects restricted Windows path
+    with pytest.raises(PermissionError):
+        mgr.capture_file_snapshots("thread_sec", [r"C:\Windows\System32\drivers\etc\hosts"])
+
+    scoped_mgr = ThreadTimeTravelManager(
+        database=None,
+        perms=PermissionEngine(),
+        path_sandbox=_tmp_sandbox(tmp_path),
+        max_file_bytes=16,
+    )
+    large_file = tmp_path / "large.bin"
+    large_file.write_bytes(b"x" * 32)
+    with pytest.raises(ValueError, match="exceeds max snapshot size"):
+        scoped_mgr.capture_file_snapshots("thread_big", [str(large_file)])
+
+
+def test_corrupt_snapshot_aborts_without_truncating_or_marking_reverted(tmp_path):
+    f1 = tmp_path / "safe.py"
+    f1.write_text("current_content", encoding="utf-8")
+
+    test_db = LocalDatabase(str(tmp_path / "tt_corrupt.db"))
+    mgr = ThreadTimeTravelManager(
+        database=test_db,
+        perms=PermissionEngine(),
+        path_sandbox=_tmp_sandbox(tmp_path),
+    )
+
+    # Case 1: missing content_b64 when existed=True
+    test_db.save_thread_snapshot(
+        thread_id="thread_null_b64",
+        snapshot_id="snap_null",
+        snapshot={"files": [{"path": str(f1), "existed": True, "content_b64": None}]},
+    )
+    res_null = mgr.revert_thread("thread_null_b64")
+    assert res_null["success"] is False
+    assert f1.read_text(encoding="utf-8") == "current_content"
+    assert test_db.get_thread_snapshots("thread_null_b64", include_reverted=False)
+
+    # Case 2: SHA-256 checksum mismatch
+    test_db.save_thread_snapshot(
+        thread_id="thread_bad_sha",
+        snapshot_id="snap_sha",
+        snapshot={
+            "files": [
+                {
+                    "path": str(f1),
+                    "existed": True,
+                    "content_b64": "YWRtaW4=",
+                    "sha256": "0" * 64,
+                }
+            ]
+        },
+    )
+    res_sha = mgr.revert_thread("thread_bad_sha")
+    assert res_sha["success"] is False
+    assert "checksum" in res_sha["error"].lower()
+    assert f1.read_text(encoding="utf-8") == "current_content"
+    assert test_db.get_thread_snapshots("thread_bad_sha", include_reverted=False)
+
+
+def test_atomic_rollback_when_disk_write_fails_mid_revert(tmp_path, monkeypatch):
+    f1 = tmp_path / "first.py"
+    f2 = tmp_path / "second.py"
+    f1.write_text("orig_1", encoding="utf-8")
+    f2.write_text("orig_2", encoding="utf-8")
+
+    test_db = LocalDatabase(str(tmp_path / "tt_atomic.db"))
+    mgr = ThreadTimeTravelManager(
+        database=test_db,
+        perms=PermissionEngine(),
+        path_sandbox=_tmp_sandbox(tmp_path),
+    )
+    mgr.capture_file_snapshots("thread_atomic", [str(f1), str(f2)])
+
+    f1.write_text("edited_1", encoding="utf-8")
+    f2.write_text("edited_2", encoding="utf-8")
+
+    original_write_bytes = Path.write_bytes
+
+    def flaky_write_bytes(self: Path, data: bytes) -> int:
+        if self.name == "first.py" and data == b"orig_1":
+            raise PermissionError("Simulated Windows file lock")
+        return original_write_bytes(self, data)
+
+    monkeypatch.setattr(Path, "write_bytes", flaky_write_bytes)
+    res = mgr.revert_thread("thread_atomic")
+    assert res["success"] is False
+    assert res["partial_errors"]
+    # first.py failure must roll second.py back to pre-revert state and keep snapshot unreverted
+    assert f2.read_text(encoding="utf-8") == "edited_2"
+    assert len(mgr.list_snapshots("thread_atomic", include_reverted=False)) == 1
+
+
+def test_git_engine_snapshot_ref_preserves_index_and_handles_errors(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
 
@@ -158,9 +283,15 @@ def test_git_engine_snapshot_ref_and_temp_worktree(tmp_path):
     _git("config", "user.name", "Nolan Test")
 
     tracked = repo / "main.py"
+    staged_file = repo / "staged.py"
     tracked.write_text("base\n", encoding="utf-8")
-    _git("add", "main.py")
+    staged_file.write_text("staged_v1\n", encoding="utf-8")
+    _git("add", "main.py", "staged.py")
     _git("commit", "-m", "initial commit")
+
+    # Stage a modification in index to confirm restore_snapshot_ref preserves the staging index
+    staged_file.write_text("staged_v2\n", encoding="utf-8")
+    _git("add", "staged.py")
 
     # Dirty working tree before agent thread begins
     tracked.write_text("dirty_pre_thread\n", encoding="utf-8")
@@ -176,6 +307,15 @@ def test_git_engine_snapshot_ref_and_temp_worktree(tmp_path):
     restored = ge.restore_snapshot_ref(snap["ref"])
     assert restored["success"] is True
     assert tracked.read_text(encoding="utf-8") == "dirty_pre_thread\n"
+    cached_after = _git("diff", "--cached", "--name-only").stdout.strip()
+    assert "staged.py" in cached_after
+
+    # Error paths on GitEngine helpers
+    assert ge.restore_snapshot_ref("--bad-flag")["success"] is False
+    assert ge.restore_snapshot_ref("deadbeef1234")["success"] is False
+    assert ge.create_temp_worktree("--bad-ref")["success"] is False
+    assert ge.create_temp_worktree("HEAD", "--bad-dir")["success"] is False
+    assert ge.remove_temp_worktree(str(tmp_path / "missing_wt"))["success"] is False
 
     # Temporary worktree lifecycle
     wt = ge.create_temp_worktree("HEAD")
@@ -189,12 +329,46 @@ def test_git_engine_snapshot_ref_and_temp_worktree(tmp_path):
     assert not wt_path.exists()
 
 
+def test_repo_snapshot_integration_with_thread_time_travel(tmp_path):
+    repo = tmp_path / "repo_tt"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=str(repo), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "test@nolan.local"], cwd=str(repo), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Nolan Test"], cwd=str(repo), check=True, capture_output=True)
+    tracked = repo / "worker.py"
+    tracked.write_text("v1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "worker.py"], cwd=str(repo), check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=str(repo), check=True, capture_output=True)
+
+    tracked.write_text("v1_dirty\n", encoding="utf-8")
+    test_db = LocalDatabase(str(tmp_path / "tt_git.db"))
+    mgr = ThreadTimeTravelManager(
+        database=test_db,
+        perms=PermissionEngine(),
+        path_sandbox=_tmp_sandbox(tmp_path),
+    )
+    snap_id = mgr.capture_file_snapshots("thread_git", [str(tracked)], repo_path=str(repo))
+    snaps = mgr.list_snapshots("thread_git")
+    assert snaps[0]["id"] == snap_id
+    assert snaps[0]["snapshot"]["git_ref"]
+
+    tracked.write_text("v2_agent\n", encoding="utf-8")
+    res = mgr.revert_thread("thread_git")
+    assert res["success"] is True
+    assert tracked.read_text(encoding="utf-8") == "v1_dirty\n"
+    assert res["reverted_git_refs"]
+
+
 def test_http_thread_snapshots_and_revert_endpoints(tmp_path, monkeypatch):
     import main as daemon_main
 
     test_db = LocalDatabase(str(tmp_path / "http_tt.db"))
     test_perms = PermissionEngine()
-    test_mgr = ThreadTimeTravelManager(database=test_db, perms=test_perms)
+    test_mgr = ThreadTimeTravelManager(
+        database=test_db,
+        perms=test_perms,
+        path_sandbox=_tmp_sandbox(tmp_path),
+    )
 
     broadcasts = []
 
@@ -220,6 +394,13 @@ def test_http_thread_snapshots_and_revert_endpoints(tmp_path, monkeypatch):
         snap_body = snap_resp.json()
         assert snap_body["success"] is True
         assert snap_body["snapshot_id"]
+
+        # Disallowed system path returns 403
+        blocked_resp = client.post(
+            "/api/v1/threads/thread_http_blocked/snapshots",
+            json={"paths": [r"C:\Windows\System32\drivers\etc\hosts"]},
+        )
+        assert blocked_resp.status_code == 403
 
         list_resp = client.get("/api/v1/threads/thread_http_1/snapshots")
         assert list_resp.status_code == 200

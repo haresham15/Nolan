@@ -1580,14 +1580,17 @@ async def run_a2a_scout_verify_workflow(req: ScoutVerifyWorkflowRequest):
 
 @app.get("/api/v1/threads/{thread_id}/snapshots")
 async def get_thread_snapshots_endpoint(thread_id: str, include_reverted: bool = True):
+    tid = thread_id.strip()
+    if not tid:
+        raise HTTPException(status_code=400, detail="thread_id must be non-empty.")
     snapshots = await asyncio.to_thread(
         time_travel.list_snapshots,
-        thread_id,
+        tid,
         include_reverted,
     )
     return {
         "success": True,
-        "thread_id": thread_id,
+        "thread_id": tid,
         "snapshots": snapshots,
         "total_count": len(snapshots),
     }
@@ -1595,23 +1598,31 @@ async def get_thread_snapshots_endpoint(thread_id: str, include_reverted: bool =
 
 @app.post("/api/v1/threads/{thread_id}/snapshots")
 async def create_thread_snapshot_endpoint(thread_id: str, req: ThreadSnapshotRequest):
+    tid = thread_id.strip()
+    if not tid:
+        raise HTTPException(status_code=400, detail="thread_id must be non-empty.")
     try:
         snapshot_id = await asyncio.to_thread(
             time_travel.capture_file_snapshots,
-            thread_id,
+            tid,
             req.paths,
             req.ui_actions,
             req.repo_path,
             req.metadata,
         )
-    except ValueError as exc:
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except (ValueError, OSError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    return {"success": True, "thread_id": thread_id, "snapshot_id": snapshot_id}
+    return {"success": True, "thread_id": tid, "snapshot_id": snapshot_id}
 
 
 @app.post("/api/v1/threads/{thread_id}/revert")
 async def revert_thread_endpoint(thread_id: str):
-    return await time_travel.revert_thread_async(thread_id)
+    tid = thread_id.strip()
+    if not tid:
+        raise HTTPException(status_code=400, detail="thread_id must be non-empty.")
+    return await time_travel.revert_thread_async(tid)
 
 
 @app.get("/api/v1/workspace/tasks/history")

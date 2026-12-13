@@ -110,6 +110,7 @@ class PermissionEngine:
         self._hard_blocked_gates: set[str] = set()
         # History of recent soft actions for 1-click Undo (Tier 1)
         self.undo_stack: List[Dict[str, Any]] = []
+        self._undo_lock = threading.Lock()
         # Rotating 4-digit voice PIN for Tier-2 gates triggered while AWAY
         self._away_pin: Optional[str] = None
         self._away_pin_expires_at: float = 0.0
@@ -431,16 +432,18 @@ class PermissionEngine:
         }
 
     def register_soft_undo(self, action_id: str, revert_fn_payload: Dict[str, Any]):
-        self.undo_stack.append({
-            "action_id": action_id,
-            "revert_payload": revert_fn_payload,
-            "timestamp": datetime.now(timezone.utc),
-        })
+        with self._undo_lock:
+            self.undo_stack.append({
+                "action_id": action_id,
+                "revert_payload": revert_fn_payload,
+                "timestamp": datetime.now(timezone.utc),
+            })
 
     def pop_undo(self) -> Optional[Dict[str, Any]]:
-        if self.undo_stack:
-            return self.undo_stack.pop()
-        return None
+        with self._undo_lock:
+            if self.undo_stack:
+                return self.undo_stack.pop()
+            return None
 
 
 permission_engine = PermissionEngine()
