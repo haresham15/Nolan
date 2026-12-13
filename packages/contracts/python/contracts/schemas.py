@@ -324,7 +324,7 @@ class A2APerformative(str, Enum):
 
 class A2AGuardrails(BaseModel):
     hop_count: int = Field(default=1, ge=1)
-    max_hops: int = Field(default=4, ge=1)
+    max_hops: int = Field(default=4, ge=1, le=4)
     remaining_token_budget: int = Field(default=12000, ge=0)
 
 

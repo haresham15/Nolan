@@ -2,6 +2,7 @@
 N.O.L.A.N. (formerly J.A.R.V.I.S.) Local Database Persistence (SQLite WAL + Async Offloading)
 """
 import asyncio
+import hashlib
 import json
 import os
 import shutil
@@ -695,16 +696,40 @@ class LocalDatabase:
     ) -> str:
         data = message.model_dump() if hasattr(message, "model_dump") else dict(message)
         msg_id = data.get("msg_id") or f"a2a_{uuid.uuid4().hex[:8]}"
-        payload = data.get("payload") or {}
+        thread_id = data["thread_id"]
+        from_agent = data["from_agent"]
+        to_agent = data["to_agent"]
+        payload = dict(data.get("payload") or {})
         guardrails = data.get("guardrails") or {}
         performative = data["performative"]
         performative_str = performative.value if hasattr(performative, "value") else str(performative)
-        intent_hash = payload.get("intent_hash") or data.get("intent_hash") or ""
+
+        intent_hash = (payload.get("intent_hash") or data.get("intent_hash") or "").strip()
+        if not intent_hash:
+            summary = str(payload.get("summary", ""))
+            expected_output = str(payload.get("expected_output", ""))
+            intent_hash = hashlib.sha256(f"{summary}|{expected_output}".encode("utf-8")).hexdigest()[:16]
+        payload["intent_hash"] = intent_hash
+
         hop_count = int(guardrails.get("hop_count", data.get("hop_count", 1)))
         max_hops = int(guardrails.get("max_hops", data.get("max_hops", 4)))
         remaining_budget = int(guardrails.get("remaining_token_budget", data.get("remaining_token_budget", 12000)))
 
         with self._write_lock, self._get_connection() as conn:
+            existing = conn.execute(
+                "SELECT thread_id, from_agent, to_agent FROM a2a_messages WHERE msg_id = ?",
+                (msg_id,),
+            ).fetchone()
+            if existing and (
+                existing["thread_id"],
+                existing["from_agent"],
+                existing["to_agent"],
+            ) != (thread_id, from_agent, to_agent):
+                raise ValueError(
+                    f"Conflicting msg_id '{msg_id}': existing envelope belongs to "
+                    f"({existing['thread_id']}, {existing['from_agent']} -> {existing['to_agent']})"
+                )
+
             conn.execute(
                 """
                 INSERT INTO a2a_messages (
@@ -713,6 +738,7 @@ class LocalDatabase:
                     remaining_token_budget, accepted, rejection_reason
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(msg_id) DO UPDATE SET
+                    performative = excluded.performative,
                     payload_json = excluded.payload_json,
                     intent_hash = excluded.intent_hash,
                     hop_count = excluded.hop_count,
@@ -723,9 +749,9 @@ class LocalDatabase:
                 """,
                 (
                     msg_id,
-                    data["thread_id"],
-                    data["from_agent"],
-                    data["to_agent"],
+                    thread_id,
+                    from_agent,
+                    to_agent,
                     performative_str,
                     json.dumps(payload, default=str),
                     intent_hash,

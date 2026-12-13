@@ -4,6 +4,9 @@ Tests for A2A, Blackboard, Computer Use, and Thread Snapshot Contracts & SQLite 
 import sys
 from pathlib import Path
 
+import pytest
+from pydantic import ValidationError
+
 daemon_dir = Path(__file__).resolve().parent.parent
 root_dir = daemon_dir.parent.parent
 sys.path.insert(0, str(daemon_dir))
@@ -149,3 +152,66 @@ def test_local_database_a2a_blackboard_and_snapshot_crud(tmp_path):
     reverted_snaps = test_db.get_thread_snapshots("thread_crud_1")
     assert reverted_snaps[0]["reverted"] is True
     assert test_db.get_thread_snapshots("thread_crud_1", include_reverted=False) == []
+
+
+def test_a2a_guardrails_max_hops_ceiling_enforced():
+    with pytest.raises(ValidationError):
+        A2AGuardrails(max_hops=5)
+
+    # Over-hop hop_count > max_hops must still construct so bus can log accepted=False
+    over_hop = A2AGuardrails(hop_count=5, max_hops=4)
+    assert over_hop.hop_count == 5
+    assert over_hop.max_hops == 4
+
+
+def test_save_a2a_message_dict_fallback_intent_hash_and_conflict_guard(tmp_path):
+    test_db = LocalDatabase(db_path=str(tmp_path / "test_dict_a2a.db"))
+    expected_hash = A2APayload(summary="Slice AST", expected_output="patch_diff").intent_hash
+
+    saved_id = test_db.save_a2a_message(
+        {
+            "msg_id": "a2a_dict_01",
+            "thread_id": "thread_dict_1",
+            "from_agent": "homelab-qwen-35b",
+            "to_agent": "claude-code",
+            "performative": "DELEGATE",
+            "payload": {"summary": "Slice AST", "expected_output": "patch_diff"},
+        }
+    )
+    assert saved_id == "a2a_dict_01"
+
+    msgs = test_db.list_a2a_messages(thread_id="thread_dict_1")
+    assert len(msgs) == 1
+    assert msgs[0]["intent_hash"] == expected_hash
+    assert msgs[0]["payload"]["intent_hash"] == expected_hash
+
+    # Idempotent upsert with identical routing tuple succeeds
+    test_db.save_a2a_message(
+        {
+            "msg_id": "a2a_dict_01",
+            "thread_id": "thread_dict_1",
+            "from_agent": "homelab-qwen-35b",
+            "to_agent": "claude-code",
+            "performative": "DELEGATE",
+            "payload": {"summary": "Slice AST", "expected_output": "patch_diff"},
+        },
+        accepted=False,
+        rejection_reason="CYCLE_DETECTED",
+    )
+    updated = test_db.list_a2a_messages(thread_id="thread_dict_1")
+    assert len(updated) == 1
+    assert updated[0]["accepted"] is False
+    assert updated[0]["rejection_reason"] == "CYCLE_DETECTED"
+
+    # Conflicting msg_id with different thread/agents raises ValueError
+    with pytest.raises(ValueError, match="Conflicting msg_id"):
+        test_db.save_a2a_message(
+            {
+                "msg_id": "a2a_dict_01",
+                "thread_id": "thread_other",
+                "from_agent": "homelab-qwen-35b",
+                "to_agent": "claude-code",
+                "performative": "DELEGATE",
+                "payload": {"summary": "Different", "expected_output": "patch_diff"},
+            }
+        )
