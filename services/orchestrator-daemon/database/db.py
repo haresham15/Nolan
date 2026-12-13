@@ -857,6 +857,23 @@ class LocalDatabase:
                 for r in rows
             ]
 
+    def get_blackboard_artifact(self, uri: str) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM blackboard_artifacts WHERE uri = ?",
+                (uri,),
+            ).fetchone()
+            if not row:
+                return None
+            return {
+                "uri": row["uri"],
+                "thread_id": row["thread_id"],
+                "artifact_type": row["artifact_type"],
+                "file_path": row["file_path"],
+                "metadata": json.loads(row["metadata_json"] or "{}"),
+                "created_at": row["created_at"],
+            }
+
     def save_thread_snapshot(
         self,
         thread_id: str,

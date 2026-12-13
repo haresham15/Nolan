@@ -1293,8 +1293,8 @@ async def write_blackboard_artifact(req: BlackboardArtifactWriteRequest):
 
 @app.get("/api/v1/agents/capabilities")
 async def get_agent_capabilities(skill: Optional[str] = None, max_cost_tier: Optional[str] = None):
-    if skill:
-        manifests = capability_registry.discover(skill, max_cost_tier=max_cost_tier)
+    if (skill and skill.strip()) or (max_cost_tier and max_cost_tier.strip()):
+        manifests = capability_registry.discover(skill or "", max_cost_tier=max_cost_tier)
         return {"success": True, "capabilities": [serialize_manifest(m) for m in manifests]}
     return {"success": True, "capabilities": capability_registry.list_all()}
 

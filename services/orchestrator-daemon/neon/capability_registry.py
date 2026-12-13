@@ -178,12 +178,12 @@ class AgentCapabilityRegistry:
 
     def discover(
         self,
-        required_skill: str,
+        required_skill: str = "",
         max_cost_tier: Optional[str] = None,
     ) -> List[AgentCapabilityManifest]:
         self._sync_homelab_watchdog()
         skill_needle = (required_skill or "").strip().lower()
-        max_rank = _cost_rank(max_cost_tier) if max_cost_tier else None
+        max_rank = _cost_rank(max_cost_tier) if (max_cost_tier and max_cost_tier.strip()) else None
 
         matches: List[AgentCapabilityManifest] = []
         for manifest in self._manifests.values():

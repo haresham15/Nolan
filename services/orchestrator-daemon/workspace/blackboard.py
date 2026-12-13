@@ -134,7 +134,9 @@ class BlackboardVault:
         if uri in self._index:
             return self._index[uri]
         if self.db is not None:
-            for item in self.db.list_blackboard_artifacts(thread_id=thread_id):
+            if hasattr(self.db, "get_blackboard_artifact"):
+                return self.db.get_blackboard_artifact(uri)
+            for item in self.db.list_blackboard_artifacts(thread_id=thread_id, limit=100000):
                 if item.get("uri") == uri:
                     return item
         return None
@@ -171,10 +173,10 @@ class BlackboardVault:
             "metadata": meta,
         }
 
-    def list_thread_artifacts(self, thread_id: str) -> List[Dict[str, Any]]:
+    def list_thread_artifacts(self, thread_id: str, limit: int = 10000) -> List[Dict[str, Any]]:
         safe_thread = self._validate_thread_id(thread_id)
         if self.db is not None:
-            return self.db.list_blackboard_artifacts(thread_id=safe_thread)
+            return self.db.list_blackboard_artifacts(thread_id=safe_thread, limit=limit)
 
         items = [dict(rec) for rec in self._index.values() if rec.get("thread_id") == safe_thread]
         if items:

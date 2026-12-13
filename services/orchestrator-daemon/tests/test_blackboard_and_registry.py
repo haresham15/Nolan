@@ -256,3 +256,38 @@ def test_blackboard_and_capability_http_endpoints(tmp_path, monkeypatch):
         assert hb_body["success"] is True
         assert hb_body["capability"]["avg_latency_ms"] == 111.0
         assert hb_body["capability"]["online"] is True
+
+        # Filter by max_cost_tier without skill query parameter
+        local_only_res = client.get("/api/v1/agents/capabilities", params={"max_cost_tier": "LOCAL_FREE"})
+        assert local_only_res.status_code == 200
+        local_caps = local_only_res.json()["capabilities"]
+        assert len(local_caps) >= 2
+        assert all(c["cost_tier"] == "LOCAL_FREE" for c in local_caps)
+        assert {c["agent_id"] for c in local_caps}.issuperset({"dia-browser", "computer-use"})
+
+        low_or_less_res = client.get("/api/v1/agents/capabilities", params={"max_cost_tier": "LOW"})
+        assert low_or_less_res.status_code == 200
+        low_caps = low_or_less_res.json()["capabilities"]
+        assert all(c["cost_tier"] in {"LOCAL_FREE", "LOW"} for c in low_caps)
+        assert "gemini-live" in {c["agent_id"] for c in low_caps}
+        assert "claude-code" not in {c["agent_id"] for c in low_caps}
+
+
+def test_blackboard_cold_read_beyond_100_artifacts(tmp_path):
+    writer_vault = BlackboardVault(root_dir=tmp_path)
+    for i in range(105):
+        writer_vault.write_artifact(
+            "thread_many",
+            f"item_{i:03d}.txt",
+            "diff",
+            f"diff payload {i}",
+            metadata={"index": i},
+        )
+
+    cold_vault = BlackboardVault(root_dir=tmp_path)
+    assert cold_vault._index == {}
+    loaded = cold_vault.read_artifact("workspace://artifacts/thread_many/item_104.txt")
+    assert loaded["artifact_type"] == "diff"
+    assert loaded["metadata"]["index"] == 104
+    assert loaded["data"] == "diff payload 104"
+    assert len(cold_vault.list_thread_artifacts("thread_many")) == 105
