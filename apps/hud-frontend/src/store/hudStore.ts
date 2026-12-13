@@ -501,6 +501,9 @@ interface JarvisHudState {
   spotlightOpen: boolean;
   mcpExplorerOpen: boolean;
   voiceState: "idle" | "listening" | "thinking" | "speaking" | "interrupted";
+  voiceCaptureActive: boolean;
+  pendingVoiceToggle: boolean;
+  voiceToggleSeq: number;
   messages: ChatMessage[];
   currentDag: DagState | null;
   pendingGates: PermissionGate[];
@@ -532,6 +535,9 @@ interface JarvisHudState {
   selectProject: (path: string) => Promise<void>;
   openProjectInEditor: (path: string) => Promise<void>;
   setVoiceState: (state: "idle" | "listening" | "thinking" | "speaking" | "interrupted") => void;
+  setVoiceCaptureActive: (active: boolean) => void;
+  consumePendingVoiceToggle: () => void;
+  requestVoiceToggle: () => void;
   setSttEngine: (engine: "WISPR_FLOW" | "FASTER_WHISPER") => void;
   switchSttEngine: (engine: "WISPR_FLOW" | "FASTER_WHISPER") => Promise<void>;
   addMessage: (msg: ChatMessage) => void;
@@ -935,6 +941,9 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
   spotlightOpen: false,
   mcpExplorerOpen: false,
   voiceState: "idle",
+  voiceCaptureActive: false,
+  pendingVoiceToggle: false,
+  voiceToggleSeq: 0,
   messages: [
     {
       id: "init-1",
@@ -1051,6 +1060,45 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
   setSpotlightOpen: (open) => set({ spotlightOpen: open }),
   setMcpExplorerOpen: (open) => set({ mcpExplorerOpen: open }),
   setVoiceState: (state) => set({ voiceState: state }),
+  setVoiceCaptureActive: (active) => set({ voiceCaptureActive: active }),
+  consumePendingVoiceToggle: () => set({ pendingVoiceToggle: false }),
+  requestVoiceToggle: () => {
+    const state = get();
+    const currentlyActive =
+      state.voiceCaptureActive ||
+      state.voiceState === "listening" ||
+      state.voiceState === "speaking";
+    const nextActive = !currentlyActive;
+    const needsOrbRoute =
+      nextActive &&
+      (state.activeWorkspace !== "mission" || state.workspaceSubTabs.mission !== "orb");
+
+    set((prev) => ({
+      voiceState: nextActive ? "listening" : "idle",
+      voiceCaptureActive: nextActive,
+      pendingVoiceToggle: true,
+      voiceToggleSeq: prev.voiceToggleSeq + 1,
+      ...(needsOrbRoute
+        ? {
+            activeWorkspace: "mission",
+            workspaceSubTabs: { ...prev.workspaceSubTabs, mission: "orb" },
+          }
+        : {}),
+    }));
+
+    if (typeof window !== "undefined") {
+      if (typeof window.dispatchEvent === "function" && typeof CustomEvent !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("nolan:voice-toggle", {
+            detail: { active: nextActive },
+          })
+        );
+      }
+      if ((window as any).__TAURI__?.core?.invoke) {
+        void (window as any).__TAURI__.core.invoke("trigger_push_to_talk").catch(() => {});
+      }
+    }
+  },
   setSttEngine: (engine) => set({ sttEngine: engine }),
   setOrbMood: (mood) => set({ orbMood: mood }),
 
@@ -1634,6 +1682,8 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
     set((state) => ({
       commandState: "failed",
       voiceState: "idle",
+      voiceCaptureActive: false,
+      pendingVoiceToggle: state.voiceCaptureActive,
       pendingGates: [],
       computerUseState: {
         ...state.computerUseState,

@@ -39,6 +39,11 @@ export function OrbView() {
     dispatchLiveJob,
     fetchLiveJobs,
     resolveGate,
+    voiceCaptureActive,
+    pendingVoiceToggle,
+    setVoiceCaptureActive,
+    setVoiceState,
+    consumePendingVoiceToggle,
   } = useNolanHudStore();
 
   const [zenMode, setZenMode] = useState(false);
@@ -58,6 +63,11 @@ export function OrbView() {
   const audioBandsRef = useRef(createEmptyAudioBands());
   const audioEngineRef = useRef<NolanAudioEngine | null>(null);
   const liveClientRef = useRef<GeminiLiveClient | null>(null);
+  const voiceLiveRef = useRef(false);
+
+  useEffect(() => {
+    voiceLiveRef.current = voiceLive;
+  }, [voiceLive]);
 
   useEffect(() => {
     void fetchLiveJobs();
@@ -68,6 +78,10 @@ export function OrbView() {
     return () => {
       liveClientRef.current?.disconnect();
       void audioEngineRef.current?.stop();
+      if (voiceLiveRef.current) {
+        useNolanHudStore.getState().setVoiceCaptureActive(false);
+        useNolanHudStore.getState().setVoiceState("idle");
+      }
     };
   }, [fetchLiveJobs]);
 
@@ -126,16 +140,23 @@ export function OrbView() {
     ]);
   };
 
-  const toggleLiveVoice = async () => {
-    if (voiceLive) {
-      liveClientRef.current?.disconnect();
-      await audioEngineRef.current?.stop();
-      setVoiceLive(false);
-      setOrbMood("IDLE");
-      return;
-    }
+  const stopLiveVoice = async () => {
+    liveClientRef.current?.disconnect();
+    await audioEngineRef.current?.stop();
+    voiceLiveRef.current = false;
+    setVoiceLive(false);
+    setVoiceCaptureActive(false);
+    setVoiceState("idle");
+    setOrbMood("IDLE");
+  };
+
+  const startLiveVoice = async () => {
+    if (voiceLiveRef.current) return;
 
     let token = byokKey.trim();
+    if (!token && typeof window !== "undefined") {
+      token = (window.localStorage.getItem("nolan_byok_gemini_key") || "").trim();
+    }
     let isEphemeral = false;
 
     // Prefer single-use ephemeral token minted from Windows DPAPI vault
@@ -152,6 +173,11 @@ export function OrbView() {
 
     if (!token) {
       setShowKeyInput(true);
+      voiceLiveRef.current = false;
+      setVoiceLive(false);
+      setVoiceCaptureActive(false);
+      setVoiceState("idle");
+      setOrbMood("IDLE");
       pushChat("SYSTEM", "Store GEMINI_API_KEY in DPAPI vault (`nolan.ps1 set-key GEMINI_API_KEY ...`) or enter a BYOK key to connect Gemini 3.8 Live.");
       return;
     }
@@ -170,12 +196,22 @@ export function OrbView() {
         apiKey: token,
         isEphemeralToken: isEphemeral,
         callbacks: {
-          onStateChange: (s) => setOrbMood(s),
+          onStateChange: (s) => {
+            setOrbMood(s);
+            if (s === "LISTENING") setVoiceState("listening");
+            else if (s === "SPEAKING") setVoiceState("speaking");
+            else if (s === "THINKING") setVoiceState("thinking");
+          },
           onAudioOutput: (pcm24k) => engine.enqueuePcm24k(pcm24k),
           onInterrupted: () => engine.flushPlayback(),
           onTranscript: (role, text) => pushChat(role, text),
           onError: (err) => pushChat("SYSTEM", `Gemini Live error: ${err}`),
-          onConnected: (ok) => setVoiceLive(ok),
+          onConnected: (ok) => {
+            voiceLiveRef.current = ok;
+            setVoiceLive(ok);
+            setVoiceCaptureActive(ok);
+            setVoiceState(ok ? "listening" : "idle");
+          },
           tools: {
             onDispatchNolanJob: async (intent, domain, priority, ctx) => {
               pushChat("SYSTEM", `Async job queued (${domain || "general"}): ${intent}`);
@@ -206,13 +242,38 @@ export function OrbView() {
         },
       });
       await engine.start();
+      voiceLiveRef.current = true;
       setVoiceLive(true);
+      setVoiceCaptureActive(true);
+      setVoiceState("listening");
     } catch (err) {
       pushChat("SYSTEM", `Unable to initialize voice pipeline: ${String(err)}`);
+      voiceLiveRef.current = false;
       setVoiceLive(false);
+      setVoiceCaptureActive(false);
+      setVoiceState("idle");
       setOrbMood("IDLE");
     }
   };
+
+  const toggleLiveVoice = async () => {
+    if (voiceLiveRef.current) {
+      await stopLiveVoice();
+    } else {
+      await startLiveVoice();
+    }
+  };
+
+  // Sync BottomTelemetryBar / global voice toggle requests with NolanAudioEngine + GeminiLiveClient
+  useEffect(() => {
+    if (!pendingVoiceToggle) return;
+    consumePendingVoiceToggle();
+    if (voiceCaptureActive && !voiceLiveRef.current) {
+      void startLiveVoice();
+    } else if (!voiceCaptureActive && voiceLiveRef.current) {
+      void stopLiveVoice();
+    }
+  }, [pendingVoiceToggle, voiceCaptureActive, consumePendingVoiceToggle]);
 
   const handleSend = async (text: string) => {
     pushChat("USER", text);

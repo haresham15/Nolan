@@ -18,7 +18,8 @@ export function isDoubleEscapeTrigger(
 
 export function BottomTelemetryBar() {
   const voiceState = useNolanHudStore((s) => s.voiceState);
-  const setVoiceState = useNolanHudStore((s) => s.setVoiceState);
+  const voiceCaptureActive = useNolanHudStore((s) => s.voiceCaptureActive);
+  const requestVoiceToggle = useNolanHudStore((s) => s.requestVoiceToggle);
   const emergencyAbort = useNolanHudStore((s) => s.emergencyAbort);
   const commandState = useNolanHudStore((s) => s.commandState);
   const currentDag = useNolanHudStore((s) => s.currentDag);
@@ -53,21 +54,22 @@ export function BottomTelemetryBar() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [emergencyAbort]);
 
+  const isMicActive =
+    voiceCaptureActive || voiceState === "listening" || voiceState === "speaking";
+
   const micLabel =
-    voiceState === "listening"
-      ? "[Mic: Live]"
+    voiceState === "interrupted"
+      ? "[Mic: Halted]"
       : voiceState === "speaking"
       ? "[Mic: Speaking]"
       : voiceState === "thinking"
       ? "[Mic: Thinking]"
-      : voiceState === "interrupted"
-      ? "[Mic: Halted]"
+      : isMicActive
+      ? "[Mic: Live]"
       : "[Mic: Standby]";
 
-  const isMicActive = voiceState === "listening" || voiceState === "speaking";
-
   const toggleMicState = () => {
-    setVoiceState(voiceState === "listening" ? "idle" : "listening");
+    requestVoiceToggle();
   };
 
   const activeJob = liveJobs.find(
