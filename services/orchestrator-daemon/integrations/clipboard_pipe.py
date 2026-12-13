@@ -13,16 +13,18 @@ import logging
 import re
 import subprocess
 import threading
-from typing import Any, Callable, Deque, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Deque, Dict, List, Optional
 import uuid
 
-from contracts.schemas import A2AGuardrails, A2AMessageEnvelope, A2APayload, A2APerformative
-from neon.a2a_bus import A2ABus, a2a_bus
-from neon.capability_registry import AgentCapabilityRegistry, capability_registry
-from security.secret_scrubber import REDACTION_MARKER, SecretScrubber, scrubber
-from workspace.blackboard import BlackboardVault, blackboard_vault
+if TYPE_CHECKING:
+    from neon.a2a_bus import A2ABus
+    from neon.capability_registry import AgentCapabilityRegistry
+    from security.secret_scrubber import SecretScrubber
+    from workspace.blackboard import BlackboardVault
 
 logger = logging.getLogger(__name__)
+
+REDACTION_MARKER = "__NOLAN_SECRET_REDACTED__"
 
 MAX_CLIPBOARD_BUFFER = 10
 MAX_CLIPBOARD_CHARS = 64_000
@@ -70,21 +72,21 @@ class SemanticClipboardPipe:
 
     def __init__(
         self,
-        bus: Optional[A2ABus] = None,
-        registry: Optional[AgentCapabilityRegistry] = None,
-        secret_scrubber: Optional[SecretScrubber] = None,
+        bus: Optional["A2ABus"] = None,
+        registry: Optional["AgentCapabilityRegistry"] = None,
+        secret_scrubber: Optional["SecretScrubber"] = None,
         live_session: Optional[Any] = None,
-        vault: Optional[BlackboardVault] = None,
+        vault: Optional["BlackboardVault"] = None,
         broadcast_fn: Optional[Callable[[str, Dict[str, Any]], Any]] = None,
         reader_fn: Optional[Callable[[], Optional[str]]] = None,
         poll_interval_seconds: float = DEFAULT_POLL_INTERVAL_SECONDS,
         max_items: int = MAX_CLIPBOARD_BUFFER,
     ):
-        self._bus = bus if bus is not None else a2a_bus
-        self._registry = registry if registry is not None else capability_registry
-        self._scrubber = secret_scrubber if secret_scrubber is not None else scrubber
+        self._bus = bus
+        self._registry = registry
+        self._scrubber = secret_scrubber
         self._live_session = live_session
-        self._vault = vault if vault is not None else blackboard_vault
+        self._vault = vault
         self._broadcast_cb = broadcast_fn
         self._reader_fn = reader_fn or _default_windows_clipboard_reader
         self._poll_interval = max(0.25, float(poll_interval_seconds))
@@ -93,6 +95,34 @@ class SemanticClipboardPipe:
         self._last_raw_hash: Optional[str] = None
         self._task: Optional[asyncio.Task] = None
         self._stop_event: Optional[asyncio.Event] = None
+
+    def _get_bus(self) -> "A2ABus":
+        if self._bus is not None:
+            return self._bus
+        from neon.a2a_bus import a2a_bus
+
+        return a2a_bus
+
+    def _get_registry(self) -> "AgentCapabilityRegistry":
+        if self._registry is not None:
+            return self._registry
+        from neon.capability_registry import capability_registry
+
+        return capability_registry
+
+    def _get_scrubber(self) -> "SecretScrubber":
+        if self._scrubber is not None:
+            return self._scrubber
+        from security.secret_scrubber import scrubber
+
+        return scrubber
+
+    def _get_vault(self) -> "BlackboardVault":
+        if self._vault is not None:
+            return self._vault
+        from workspace.blackboard import blackboard_vault
+
+        return blackboard_vault
 
     @property
     def is_running(self) -> bool:
@@ -146,7 +176,7 @@ class SemanticClipboardPipe:
 
     def _build_entry(self, raw_text: str) -> Dict[str, Any]:
         # Scrub before truncating so secrets spanning the MAX_CLIPBOARD_CHARS boundary are still redacted.
-        scrubbed_full, redaction_count = self._scrubber.scrub(raw_text)
+        scrubbed_full, redaction_count = self._get_scrubber().scrub(raw_text)
         scrubbed = scrubbed_full[:MAX_CLIPBOARD_CHARS]
         kind = self.classify_text(scrubbed)
         first_line = next((ln.strip() for ln in scrubbed.splitlines() if ln.strip()), "")
@@ -245,7 +275,7 @@ class SemanticClipboardPipe:
 
     def _resolve_target_agent(self, target_capability: str) -> str:
         skill = (target_capability or "local_inference").strip() or "local_inference"
-        candidates = self._registry.discover(required_skill=skill)
+        candidates = self._get_registry().discover(required_skill=skill)
         if candidates:
             for cand in candidates:
                 if cand.online_status:
@@ -277,7 +307,7 @@ class SemanticClipboardPipe:
 
         scrubbed_instruction = ""
         if instruction and instruction.strip():
-            scrubbed_instruction, _ = self._scrubber.scrub(instruction.strip())
+            scrubbed_instruction, _ = self._get_scrubber().scrub(instruction.strip())
 
         target_agent = self._resolve_target_agent(target_capability)
         thread_id = f"clip_{uuid.uuid4().hex[:10]}"
@@ -286,7 +316,7 @@ class SemanticClipboardPipe:
         summary = f"[{kind}] {goal_prefix}: {entry['preview']}"
 
         artifact_meta = await asyncio.to_thread(
-            self._vault.write_artifact,
+            self._get_vault().write_artifact,
             thread_id,
             "clipboard_payload.json",
             "clipboard_payload",
@@ -303,6 +333,8 @@ class SemanticClipboardPipe:
         )
         artifact_uri = str(artifact_meta["uri"])
 
+        from contracts.schemas import A2AGuardrails, A2AMessageEnvelope, A2APayload, A2APerformative
+
         envelope = A2AMessageEnvelope(
             thread_id=thread_id,
             from_agent="gemini-live",
@@ -315,7 +347,7 @@ class SemanticClipboardPipe:
             ),
             guardrails=A2AGuardrails(hop_count=1, max_hops=4, remaining_token_budget=16000),
         )
-        bus_res = await self._bus.publish(envelope)
+        bus_res = await self._get_bus().publish(envelope)
         if not bus_res.get("accepted"):
             return {
                 "success": False,
