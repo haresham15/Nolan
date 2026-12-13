@@ -2,7 +2,7 @@
 Semantic Clipboard Pipe (N.O.L.A.N. v3.1)
 Monitors OS clipboard safely (when enabled), scrubs credentials via SecretScrubber,
 classifies snippets semantically, keeps a bounded 10-item ring buffer, broadcasts
-`clipboard.captured`, and supports zero-paste Home Lab dispatch via A2A + Gemini Live.
+`clipboard.captured`, and supports zero-paste Home Lab dispatch via A2A + Blackboard + Gemini Live.
 """
 import asyncio
 from collections import deque
@@ -13,7 +13,7 @@ import logging
 import re
 import subprocess
 import threading
-from typing import Any, Callable, Deque, Dict, List, Optional
+from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 import uuid
 
 from comms.gemini_live_session import gemini_live_session
@@ -21,6 +21,7 @@ from contracts.schemas import A2AGuardrails, A2AMessageEnvelope, A2APayload, A2A
 from neon.a2a_bus import A2ABus, a2a_bus
 from neon.capability_registry import AgentCapabilityRegistry, capability_registry
 from security.secret_scrubber import REDACTION_MARKER, SecretScrubber, scrubber
+from workspace.blackboard import BlackboardVault, blackboard_vault
 
 logger = logging.getLogger(__name__)
 
@@ -44,18 +45,24 @@ _CODE_HINT_RE = re.compile(
 
 
 def _default_windows_clipboard_reader() -> Optional[str]:
-    """Read raw Unicode text from Windows clipboard via PowerShell without blocking."""
+    """Read raw Unicode text from Windows clipboard via PowerShell without flashing a console window."""
     try:
+        ps_script = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-Clipboard -Raw"
         proc = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", "Get-Clipboard -Raw"],
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=2,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if proc.returncode == 0 and proc.stdout:
             return proc.stdout
-    except Exception:
-        return None
+        if proc.returncode != 0 and proc.stderr:
+            logger.debug("Windows clipboard read returned %s: %s", proc.returncode, proc.stderr.strip())
+    except Exception as exc:
+        logger.debug("Windows clipboard read failed: %s", exc)
     return None
 
 
@@ -68,6 +75,7 @@ class SemanticClipboardPipe:
         registry: Optional[AgentCapabilityRegistry] = None,
         secret_scrubber: Optional[SecretScrubber] = None,
         live_session: Optional[Any] = None,
+        vault: Optional[BlackboardVault] = None,
         broadcast_fn: Optional[Callable[[str, Dict[str, Any]], Any]] = None,
         reader_fn: Optional[Callable[[], Optional[str]]] = None,
         poll_interval_seconds: float = DEFAULT_POLL_INTERVAL_SECONDS,
@@ -77,6 +85,7 @@ class SemanticClipboardPipe:
         self._registry = registry if registry is not None else capability_registry
         self._scrubber = secret_scrubber if secret_scrubber is not None else scrubber
         self._live_session = live_session if live_session is not None else gemini_live_session
+        self._vault = vault if vault is not None else blackboard_vault
         self._broadcast_cb = broadcast_fn
         self._reader_fn = reader_fn or _default_windows_clipboard_reader
         self._poll_interval = max(0.25, float(poll_interval_seconds))
@@ -136,14 +145,17 @@ class SemanticClipboardPipe:
         except Exception as exc:
             logger.warning("Async clipboard broadcast failed for %s: %s", event_type, exc)
 
-    def _build_entry(self, raw_text: str) -> Dict[str, Any]:
-        bounded = raw_text[:MAX_CLIPBOARD_CHARS]
-        sha256 = hashlib.sha256(bounded.encode("utf-8", errors="replace")).hexdigest()
-        scrubbed, redaction_count = self._scrubber.scrub(bounded)
+    def _build_entry(self, raw_text: str) -> Tuple[Dict[str, Any], str]:
+        # Scrub before truncating so secrets spanning the MAX_CLIPBOARD_CHARS boundary are still redacted.
+        scrubbed_full, redaction_count = self._scrubber.scrub(raw_text)
+        bounded_digest = hashlib.sha256(
+            raw_text[:MAX_CLIPBOARD_CHARS].encode("utf-8", errors="replace")
+        ).hexdigest()
+        scrubbed = scrubbed_full[:MAX_CLIPBOARD_CHARS]
         kind = self.classify_text(scrubbed)
         first_line = next((ln.strip() for ln in scrubbed.splitlines() if ln.strip()), "")
         preview = first_line[:160] + ("..." if len(first_line) > 160 else "")
-        return {
+        entry = {
             "id": f"clip_{uuid.uuid4().hex[:10]}",
             "kind": kind,
             "scrubbed_text": scrubbed,
@@ -151,23 +163,32 @@ class SemanticClipboardPipe:
             "captured_at": datetime.now(timezone.utc).isoformat(),
             "redacted": redaction_count > 0 or REDACTION_MARKER in scrubbed,
             "redactions": redaction_count,
-            "sha256": sha256,
         }
+        return entry, bounded_digest
+
+    def _ingest_internal(self, cleaned: str, dedup: bool, _emit: bool) -> Optional[Dict[str, Any]]:
+        digest = hashlib.sha256(
+            cleaned[:MAX_CLIPBOARD_CHARS].encode("utf-8", errors="replace")
+        ).hexdigest()
+        with self._lock:
+            if dedup and digest == self._last_raw_hash:
+                return None
+            entry, entry_digest = self._build_entry(cleaned)
+            self._last_raw_hash = entry_digest
+            self._buffer.append(entry)
+
+        if _emit:
+            self._emit_sync_or_schedule("clipboard.captured", dict(entry))
+        return dict(entry)
 
     def ingest(self, text: str, _emit: bool = True) -> Dict[str, Any]:
         """Scrub, classify, store in bounded ring buffer, and broadcast `clipboard.captured`."""
         cleaned = (text or "").strip()
         if not cleaned:
             raise ValueError("Clipboard text must be non-empty.")
-
-        entry = self._build_entry(cleaned)
-        with self._lock:
-            self._last_raw_hash = entry["sha256"]
-            self._buffer.append(entry)
-
-        if _emit:
-            self._emit_sync_or_schedule("clipboard.captured", dict(entry))
-        return dict(entry)
+        entry = self._ingest_internal(cleaned, dedup=False, _emit=_emit)
+        assert entry is not None
+        return entry
 
     def latest(self) -> Optional[Dict[str, Any]]:
         """Return the most recently captured clipboard entry, if any."""
@@ -181,23 +202,20 @@ class SemanticClipboardPipe:
         with self._lock:
             return [dict(item) for item in reversed(self._buffer)]
 
-    def poll_once(self) -> Optional[Dict[str, Any]]:
-        """Poll clipboard reader once and ingest only if content hash changed."""
+    def poll_once(self, _emit: bool = True) -> Optional[Dict[str, Any]]:
+        """Poll clipboard reader once and ingest atomically only if content hash changed."""
         raw = self._reader_fn()
         if not isinstance(raw, str) or not raw.strip():
             return None
-        bounded = raw.strip()[:MAX_CLIPBOARD_CHARS]
-        digest = hashlib.sha256(bounded.encode("utf-8", errors="replace")).hexdigest()
-        with self._lock:
-            if digest == self._last_raw_hash:
-                return None
-        return self.ingest(bounded)
+        return self._ingest_internal(raw.strip(), dedup=True, _emit=_emit)
 
     async def _poll_loop(self) -> None:
         assert self._stop_event is not None
         while not self._stop_event.is_set():
             try:
-                await asyncio.to_thread(self.poll_once)
+                entry = await asyncio.to_thread(self.poll_once, False)
+                if entry is not None:
+                    await self._emit_async("clipboard.captured", dict(entry))
             except Exception as exc:
                 logger.warning("Clipboard poll iteration failed: %s", exc)
             try:
@@ -227,7 +245,6 @@ class SemanticClipboardPipe:
         skill = (target_capability or "local_inference").strip() or "local_inference"
         candidates = self._registry.discover(required_skill=skill)
         if candidates:
-            # Prefer online agent; otherwise prefer homelab-qwen-35b if present in matches
             for cand in candidates:
                 if cand.online_status:
                     return cand.agent_id
@@ -245,9 +262,10 @@ class SemanticClipboardPipe:
     ) -> Dict[str, Any]:
         """
         Dispatch latest (or provided) clipboard entry to Home Lab / matching capability
-        via `a2a_bus` and `gemini_live_session.dispatch_job` without raw-secret leakage.
+        via Shared Blackboard URI (`workspace://artifacts/<thread_id>/clipboard_payload.json`),
+        `a2a_bus`, and `gemini_live_session.dispatch_job` without raw-secret leakage.
         """
-        if isinstance(text, str) and text != "":
+        if text is not None:
             entry = self.ingest(text, _emit=False)
             await self._emit_async("clipboard.captured", dict(entry))
         else:
@@ -265,6 +283,24 @@ class SemanticClipboardPipe:
         goal_prefix = scrubbed_instruction or f"Analyze copied {kind.replace('_', ' ')} from Semantic Clipboard Pipe"
         summary = f"[{kind}] {goal_prefix}: {entry['preview']}"
 
+        artifact_meta = await asyncio.to_thread(
+            self._vault.write_artifact,
+            thread_id,
+            "clipboard_payload.json",
+            "clipboard_payload",
+            {
+                "clipboard_id": entry["id"],
+                "kind": kind,
+                "scrubbed_text": entry["scrubbed_text"],
+                "instruction": scrubbed_instruction,
+                "redacted": entry["redacted"],
+                "target_capability": target_capability,
+                "captured_at": entry["captured_at"],
+            },
+            {"kind": kind, "redacted": entry["redacted"]},
+        )
+        artifact_uri = str(artifact_meta["uri"])
+
         envelope = A2AMessageEnvelope(
             thread_id=thread_id,
             from_agent="gemini-live",
@@ -272,14 +308,7 @@ class SemanticClipboardPipe:
             performative=A2APerformative.DELEGATE,
             payload=A2APayload(
                 summary=summary[:500],
-                data={
-                    "clipboard_id": entry["id"],
-                    "kind": kind,
-                    "scrubbed_text": entry["scrubbed_text"],
-                    "instruction": scrubbed_instruction,
-                    "redacted": entry["redacted"],
-                    "target_capability": target_capability,
-                },
+                artifact_uris=[artifact_uri],
                 expected_output="diagnosis_and_next_action",
             ),
             guardrails=A2AGuardrails(hop_count=1, max_hops=4, remaining_token_budget=16000),
@@ -292,31 +321,42 @@ class SemanticClipboardPipe:
                 "kind": kind,
                 "target_agent": target_agent,
                 "thread_id": thread_id,
+                "artifact_uri": artifact_uri,
             }
 
         job_payload: Optional[Dict[str, Any]] = None
         job_id: Optional[str] = None
+        job_error: Optional[str] = None
         live = self._live_session
-        if live is not None and getattr(live, "_dispatch_neon", None) is not None:
-            job = await live.dispatch_job(
-                goal=goal_prefix,
-                domain="clipboard_pipe",
-                priority="normal",
-                context=entry["scrubbed_text"],
-            )
-            job_id = job.job_id
-            job_payload = job.model_dump(mode="json")
+        dispatch_fn = getattr(live, "dispatch_job", None) if live is not None else None
+        if callable(dispatch_fn) and getattr(live, "has_dispatch_handler", True):
+            try:
+                job = await dispatch_fn(
+                    goal=goal_prefix,
+                    domain="clipboard_pipe",
+                    priority="normal",
+                    context=entry["scrubbed_text"],
+                )
+                job_id = job.job_id
+                job_payload = job.model_dump(mode="json")
+            except Exception as exc:
+                logger.warning("Gemini Live dispatch_job failed after A2A publish for %s: %s", thread_id, exc)
+                job_error = str(exc)
 
-        return {
+        out: Dict[str, Any] = {
             "success": True,
             "kind": kind,
             "target_agent": target_agent,
             "thread_id": thread_id,
             "msg_id": envelope.msg_id,
+            "artifact_uri": artifact_uri,
             "job_id": job_id,
             "job": job_payload,
             "entry": entry,
         }
+        if job_error:
+            out["job_error"] = job_error
+        return out
 
 
 clipboard_pipe = SemanticClipboardPipe()

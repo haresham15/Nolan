@@ -67,6 +67,11 @@ class GeminiLiveSessionManager:
         self._dispatch_neon: Optional[DispatchNeonFn] = None
         self._resolve_gate: Optional[ResolveGateFn] = None
 
+    @property
+    def has_dispatch_handler(self) -> bool:
+        """Return True when a Neon orchestrator dispatch callback is bound."""
+        return self._dispatch_neon is not None
+
     def bind_handlers(
         self,
         broadcast: Optional[BroadcastFn] = None,
