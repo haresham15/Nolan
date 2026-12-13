@@ -13,10 +13,9 @@ import logging
 import re
 import subprocess
 import threading
-from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
+from typing import Any, Callable, Deque, Dict, List, Optional
 import uuid
 
-from comms.gemini_live_session import gemini_live_session
 from contracts.schemas import A2AGuardrails, A2AMessageEnvelope, A2APayload, A2APerformative
 from neon.a2a_bus import A2ABus, a2a_bus
 from neon.capability_registry import AgentCapabilityRegistry, capability_registry
@@ -84,7 +83,7 @@ class SemanticClipboardPipe:
         self._bus = bus if bus is not None else a2a_bus
         self._registry = registry if registry is not None else capability_registry
         self._scrubber = secret_scrubber if secret_scrubber is not None else scrubber
-        self._live_session = live_session if live_session is not None else gemini_live_session
+        self._live_session = live_session
         self._vault = vault if vault is not None else blackboard_vault
         self._broadcast_cb = broadcast_fn
         self._reader_fn = reader_fn or _default_windows_clipboard_reader
@@ -145,17 +144,14 @@ class SemanticClipboardPipe:
         except Exception as exc:
             logger.warning("Async clipboard broadcast failed for %s: %s", event_type, exc)
 
-    def _build_entry(self, raw_text: str) -> Tuple[Dict[str, Any], str]:
+    def _build_entry(self, raw_text: str) -> Dict[str, Any]:
         # Scrub before truncating so secrets spanning the MAX_CLIPBOARD_CHARS boundary are still redacted.
         scrubbed_full, redaction_count = self._scrubber.scrub(raw_text)
-        bounded_digest = hashlib.sha256(
-            raw_text[:MAX_CLIPBOARD_CHARS].encode("utf-8", errors="replace")
-        ).hexdigest()
         scrubbed = scrubbed_full[:MAX_CLIPBOARD_CHARS]
         kind = self.classify_text(scrubbed)
         first_line = next((ln.strip() for ln in scrubbed.splitlines() if ln.strip()), "")
         preview = first_line[:160] + ("..." if len(first_line) > 160 else "")
-        entry = {
+        return {
             "id": f"clip_{uuid.uuid4().hex[:10]}",
             "kind": kind,
             "scrubbed_text": scrubbed,
@@ -164,7 +160,6 @@ class SemanticClipboardPipe:
             "redacted": redaction_count > 0 or REDACTION_MARKER in scrubbed,
             "redactions": redaction_count,
         }
-        return entry, bounded_digest
 
     def _ingest_internal(self, cleaned: str, dedup: bool, _emit: bool) -> Optional[Dict[str, Any]]:
         digest = hashlib.sha256(
@@ -173,8 +168,8 @@ class SemanticClipboardPipe:
         with self._lock:
             if dedup and digest == self._last_raw_hash:
                 return None
-            entry, entry_digest = self._build_entry(cleaned)
-            self._last_raw_hash = entry_digest
+            entry = self._build_entry(cleaned)
+            self._last_raw_hash = digest
             self._buffer.append(entry)
 
         if _emit:
@@ -240,6 +235,13 @@ class SemanticClipboardPipe:
                 pass
         self._task = None
         self._stop_event = None
+
+    def _get_live_session(self) -> Any:
+        if self._live_session is not None:
+            return self._live_session
+        from comms.gemini_live_session import gemini_live_session
+
+        return gemini_live_session
 
     def _resolve_target_agent(self, target_capability: str) -> str:
         skill = (target_capability or "local_inference").strip() or "local_inference"
@@ -327,7 +329,7 @@ class SemanticClipboardPipe:
         job_payload: Optional[Dict[str, Any]] = None
         job_id: Optional[str] = None
         job_error: Optional[str] = None
-        live = self._live_session
+        live = self._get_live_session()
         dispatch_fn = getattr(live, "dispatch_job", None) if live is not None else None
         if callable(dispatch_fn) and getattr(live, "has_dispatch_handler", True):
             try:
