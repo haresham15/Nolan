@@ -1165,16 +1165,19 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),
       });
-      const data = await res.json();
-      set((state) => ({
-        computerUseState: {
-          ...state.computerUseState,
-          active: false,
-          perimeterActive: false,
-          lastUpdatedAt: new Date().toISOString(),
-        },
-      }));
-      return data;
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success !== false) {
+        set((state) => ({
+          computerUseState: {
+            ...state.computerUseState,
+            active: false,
+            perimeterActive: false,
+            lastUpdatedAt: new Date().toISOString(),
+          },
+        }));
+        return data;
+      }
+      return { ...data, success: false, status: res.status };
     } catch (err) {
       return { success: false, error: String(err) };
     }
