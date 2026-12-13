@@ -33,6 +33,7 @@ import uuid
 from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from pydantic import BaseModel, Field
 
 from contracts.schemas import (
     CommandRequest,
@@ -62,13 +63,13 @@ from hydrogen_router import HydrogenRouter
 from hydrogen_router.ast_slicer import ast_slicer
 from integrations import git_engine, glazewm, screen_capture
 from mcp.client_pool import mcp_pool
-from neon import dia_bridge, mcp_hub, native_tools, neon_orchestrator, skill_loader
+from neon import capability_registry, dia_bridge, mcp_hub, native_tools, neon_orchestrator, serialize_manifest, skill_loader
 from protocols.protocol_engine import protocol_engine
 from security import keyring_bridge, permission_engine, scrubber
 from telemetry.hardware import hardware_monitor
 from telemetry.window_tracker import window_tracker
 from voice_pipeline import stt_engine, wispr_flow_engine
-from workspace import workspace_service
+from workspace import blackboard_vault, workspace_service
 from contracts.connector_contracts import TargetConnector
 from adapters import watchdog, local_mcp_hub, homelab_watchdog, RoutingPolicy
 
@@ -1246,6 +1247,69 @@ async def get_workspace_file_content(path: str):
 @app.get("/api/v1/workspace/artifacts")
 async def get_workspace_artifacts():
     return {"success": True, "artifacts": await asyncio.to_thread(workspace_service.list_artifacts)}
+
+
+class BlackboardArtifactWriteRequest(BaseModel):
+    thread_id: str
+    name: str
+    artifact_type: str = "json"
+    content: Any
+    metadata: Optional[Dict[str, Any]] = None
+
+
+class CapabilityHeartbeatRequest(BaseModel):
+    agent_id: str
+    latency_ms: float = 0.0
+    online: bool = True
+    skills: Optional[List[str]] = None
+    display_name: Optional[str] = None
+    cost_tier: Optional[str] = None
+
+
+@app.get("/api/v1/artifacts/blackboard/{thread_id}")
+async def list_blackboard_thread_artifacts(thread_id: str):
+    try:
+        artifacts = await asyncio.to_thread(blackboard_vault.list_thread_artifacts, thread_id)
+        return {"success": True, "thread_id": thread_id, "artifacts": artifacts}
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+@app.post("/api/v1/artifacts/blackboard")
+async def write_blackboard_artifact(req: BlackboardArtifactWriteRequest):
+    try:
+        record = await asyncio.to_thread(
+            blackboard_vault.write_artifact,
+            req.thread_id,
+            req.name,
+            req.artifact_type,
+            req.content,
+            req.metadata,
+        )
+        return {"success": True, **record}
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+@app.get("/api/v1/agents/capabilities")
+async def get_agent_capabilities(skill: Optional[str] = None, max_cost_tier: Optional[str] = None):
+    if skill:
+        manifests = capability_registry.discover(skill, max_cost_tier=max_cost_tier)
+        return {"success": True, "capabilities": [serialize_manifest(m) for m in manifests]}
+    return {"success": True, "capabilities": capability_registry.list_all()}
+
+
+@app.post("/api/v1/agents/capabilities/heartbeat")
+async def post_agent_capability_heartbeat(req: CapabilityHeartbeatRequest):
+    manifest = capability_registry.heartbeat(
+        agent_id=req.agent_id,
+        latency_ms=req.latency_ms,
+        online=req.online,
+        skills=req.skills,
+        display_name=req.display_name,
+        cost_tier=req.cost_tier,
+    )
+    return {"success": True, "capability": serialize_manifest(manifest)}
 
 
 @app.get("/api/v1/workspace/tasks/history")

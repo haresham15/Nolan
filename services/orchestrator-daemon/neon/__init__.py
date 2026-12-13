@@ -4,6 +4,7 @@ from .mcp_hub import McpToolHub, WORKER_TOOL_ALLOWLISTS, mcp_hub
 from .native_tools import NativeToolRegistry, native_tools
 from .hydrogen_runtime import HydrogenProfile, HydrogenWorker, WorkerResult
 from .orchestrator import NeonOrchestrator, ExecutionPlan, PlanStep, neon_orchestrator
+from .capability_registry import AgentCapabilityRegistry, capability_registry, serialize_manifest
 
 __all__ = [
     "SkillLoader",
@@ -24,4 +25,7 @@ __all__ = [
     "ExecutionPlan",
     "PlanStep",
     "neon_orchestrator",
+    "AgentCapabilityRegistry",
+    "capability_registry",
+    "serialize_manifest",
 ]
