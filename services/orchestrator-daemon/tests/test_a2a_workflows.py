@@ -357,6 +357,139 @@ async def test_neon_orchestrator_emits_a2a_handoff_on_multistep(tmp_path, monkey
     assert msgs[0]["performative"] == "ARTIFACT_HANDOFF"
     assert msgs[0]["from_agent"] == HydrogenProfile.BROWSER.value
     assert msgs[0]["to_agent"] == HydrogenProfile.DEV.value
+    assert msgs[0]["guardrails"]["hop_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_live_local_escalation_returns_escalated_when_hop2_rejected(tmp_path, monkeypatch):
+    import neon.a2a_workflows as wf
+    from contracts.schemas import A2AGuardrails, A2AMessageEnvelope, A2APayload, A2APerformative
+
+    _, bus, vault, registry = _isolated_env(tmp_path)
+    monkeypatch.setattr(wf, "a2a_bus", bus)
+    monkeypatch.setattr(wf, "blackboard_vault", vault)
+    monkeypatch.setattr(wf, "capability_registry", registry)
+
+    fake_rpc = AsyncMock(return_value={"ok": True})
+    monkeypatch.setattr(wf.dia_bridge, "rpc", fake_rpc)
+
+    tid = f"t_hop2_rej_{uuid.uuid4().hex[:6]}"
+    target_url = "https://example.com/protected"
+    # Pre-seed the hop-2 tuple on the bus so hop-2 triggers CYCLE_DETECTED
+    await bus.publish(
+        A2AMessageEnvelope(
+            thread_id=tid,
+            from_agent="homelab-qwen-35b",
+            to_agent="dia-browser",
+            performative=A2APerformative.REQUEST_CONTEXT,
+            payload=A2APayload(
+                summary=f"Cloudflare/anti-bot block on {target_url}; extract live Dia DOM context",
+                expected_output="dom_snapshot_uri",
+            ),
+            guardrails=A2AGuardrails(hop_count=1, max_hops=4),
+        )
+    )
+
+    res = await run_live_local_escalation(
+        thread_id=tid,
+        job_id="job_hop2_rej",
+        url_or_goal=target_url,
+        blocked_by_cloudflare=True,
+    )
+    assert res["status"] == "ESCALATED"
+    assert res["hops"] == 2
+    assert res["reason"] == "CYCLE_DETECTED"
+    assert len(res["messages"]) == 2
+    assert fake_rpc.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_dag_executor_tier2_no_duplicate_escalation_with_bound_method(tmp_path, monkeypatch):
+    import engine.dag_executor as dag_exec_mod
+    import neon.a2a_workflows as wf
+
+    _, bus, vault, registry = _isolated_env(tmp_path)
+    monkeypatch.setattr(wf, "a2a_bus", bus)
+    monkeypatch.setattr(wf, "blackboard_vault", vault)
+    monkeypatch.setattr(wf, "capability_registry", registry)
+    monkeypatch.setattr(dag_exec_mod, "a2a_bus", bus)
+
+    events = []
+
+    class DummyManager:
+        async def broadcast(self, ev_type: str, payload: dict):
+            events.append((ev_type, payload))
+
+    mgr = DummyManager()
+    # Evaluate mgr.broadcast twice to match main.py's separate bound-method objects
+    executor = DagExecutor(broadcast=mgr.broadcast)
+    bus.bind_broadcast(mgr.broadcast)
+    assert executor._broadcast is not bus._broadcast
+    assert executor._broadcast == bus._broadcast
+
+    dag = DagExecutionGraph(
+        dag_id=f"dag_dedup_{uuid.uuid4().hex[:6]}",
+        session_id="s_dedup",
+        prompt="Push commit",
+        nodes=[
+            DagTaskNode(
+                node_id="push_node",
+                title="Git Push Diff",
+                model_target=ModelTarget.HYDROGEN,
+                permission_tier=PermissionTier.TIER_2_AMBER,
+                input_payload={"task": "git_push", "diff": "OPENAI_KEY = 'sk-proj-abcdefghijklmnopqrstuvwxyz12345678'"},
+            )
+        ],
+    )
+    res = await executor.run_dag(dag, scrubbed_prompt="Push commit", session_id="s_dedup")
+    assert res["dag"].status == NodeStatus.FAILED
+    escalations = [p for et, p in events if et == "a2a.escalation"]
+    assert len(escalations) == 1
+
+
+@pytest.mark.asyncio
+async def test_neon_orchestrator_multistep_increments_hop_count_and_enforces_max_hops(tmp_path, monkeypatch):
+    import neon.orchestrator as orch_mod
+    from neon.orchestrator import ExecutionPlan, NeonOrchestrator, PlanStep
+    from neon.hydrogen_runtime import HydrogenProfile, WorkerStepCall
+
+    _, bus, vault, _ = _isolated_env(tmp_path)
+    monkeypatch.setattr(orch_mod, "a2a_bus", bus, raising=False)
+    monkeypatch.setattr(orch_mod, "blackboard_vault", vault, raising=False)
+
+    orch = NeonOrchestrator()
+    steps = []
+    for idx in range(1, 7):
+        profile = HydrogenProfile.BROWSER if idx % 2 == 1 else HydrogenProfile.DEV
+        call = (
+            WorkerStepCall(tool="native__hud_set_orb_mood", arguments={"state": "THINKING"})
+            if profile == HydrogenProfile.BROWSER
+            else WorkerStepCall(tool="mcp__mcp-devtools__git_status", arguments={})
+        )
+        steps.append(
+            PlanStep(
+                task_id=f"step_{idx}",
+                title=f"Chain step {idx}",
+                profile=profile,
+                dependencies=[f"step_{idx - 1}"] if idx > 1 else [],
+                calls=[call],
+            )
+        )
+    plan = ExecutionPlan(
+        plan_id=f"plan_hops_{uuid.uuid4().hex[:6]}",
+        goal="Six step chain",
+        steps=steps,
+    )
+    monkeypatch.setattr(orch, "compile_plan", lambda goal, page_context=None: plan)
+
+    outcome = await orch.dispatch("Six step chain")
+    assert outcome["success"] is True
+
+    all_msgs = await bus.list_messages(thread_id=plan.plan_id, limit=20)
+    assert len(all_msgs) == 5
+    assert [m["guardrails"]["hop_count"] for m in all_msgs] == [1, 2, 3, 4, 5]
+    assert [m["accepted"] for m in all_msgs] == [True, True, True, True, False]
+    assert all_msgs[4]["rejection_reason"] == "MAX_HOPS_EXCEEDED"
 
 
 def test_a2a_scout_verify_http_endpoint(tmp_path, monkeypatch):

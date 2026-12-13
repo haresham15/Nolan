@@ -290,6 +290,15 @@ async def run_live_local_escalation(
             guardrails=A2AGuardrails(hop_count=2, max_hops=4),
         )
         hop2_res = await a2a_bus.publish(hop2_env)
+        if not hop2_res.get("accepted"):
+            return {
+                "status": "ESCALATED",
+                "thread_id": thread_id,
+                "job_id": job_id,
+                "hops": 2,
+                "reason": hop2_res.get("reason"),
+                "messages": [hop1_res, hop2_res],
+            }
         dia_res = await dia_bridge.rpc(
             "INSPECT_ACTIVE_TAB",
             {"includeScreenshot": True, "url": url_or_goal},

@@ -227,7 +227,7 @@ class DagExecutor:
                             dag.status = NodeStatus.FAILED
                             dag.active_node_id = gated_node.node_id
                             await self._emit("hydrogen.dag.node_update", gated_node.model_dump(mode="json"))
-                            if a2a_bus._broadcast is not self._broadcast:
+                            if self._broadcast is not None and not a2a_bus.is_broadcast_bound(self._broadcast):
                                 await self._emit(
                                     "a2a.escalation",
                                     {

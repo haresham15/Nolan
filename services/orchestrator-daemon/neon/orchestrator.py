@@ -65,12 +65,35 @@ class NeonOrchestrator:
         if self._broadcast:
             await self._broadcast(event_type, payload)
 
+    @staticmethod
+    def _resolve_step_hop(
+        step: PlanStep,
+        step_hops: Dict[str, int],
+        steps_by_id: Dict[str, PlanStep],
+        visiting: Optional[set[str]] = None,
+    ) -> int:
+        if step.task_id in step_hops:
+            return step_hops[step.task_id]
+        seen = visiting if visiting is not None else set()
+        if step.task_id in seen:
+            return 1
+        seen.add(step.task_id)
+        dep_depths = [
+            NeonOrchestrator._resolve_step_hop(steps_by_id[dep_id], step_hops, steps_by_id, seen)
+            for dep_id in step.dependencies
+            if dep_id in steps_by_id
+        ]
+        hop = (max(dep_depths) if dep_depths else 0) + 1
+        step_hops[step.task_id] = hop
+        return hop
+
     async def _emit_handoff_envelopes(
         self,
         plan: ExecutionPlan,
         completed_step: PlanStep,
         wres: WorkerResult,
         remaining: List[PlanStep],
+        step_hops: Optional[Dict[str, int]] = None,
     ) -> None:
         if wres.status != "COMPLETED":
             return
@@ -78,6 +101,10 @@ class NeonOrchestrator:
         if not dependents:
             return
         try:
+            hops_map = step_hops if step_hops is not None else {}
+            steps_by_id = {s.task_id: s for s in plan.steps}
+            current_hop = self._resolve_step_hop(completed_step, hops_map, steps_by_id)
+
             artifact_uris: List[str] = [
                 str(a["uri"]) for a in wres.artifacts if isinstance(a, dict) and isinstance(a.get("uri"), str)
             ]
@@ -108,7 +135,7 @@ class NeonOrchestrator:
                         artifact_uris=artifact_uris,
                         expected_output=downstream.title,
                     ),
-                    guardrails=A2AGuardrails(hop_count=1, max_hops=4),
+                    guardrails=A2AGuardrails(hop_count=current_hop, max_hops=4),
                 )
                 await a2a_bus.publish(env)
         except Exception as exc:
@@ -224,6 +251,7 @@ class NeonOrchestrator:
         await self._emit("neon.PLAN_CREATED", plan.model_dump(mode="json"))
 
         results_by_task: Dict[str, WorkerResult] = {}
+        step_hops: Dict[str, int] = {}
         remaining = list(plan.steps)
         paused_gate_id: Optional[str] = None
 
@@ -251,7 +279,7 @@ class NeonOrchestrator:
                 results_by_task[step.task_id] = wres
                 remaining.remove(step)
                 if wres.status == "COMPLETED":
-                    await self._emit_handoff_envelopes(plan, step, wres, remaining)
+                    await self._emit_handoff_envelopes(plan, step, wres, remaining, step_hops=step_hops)
                 if wres.status == "WAITING_APPROVAL" and wres.pending_gate_id:
                     paused_gate_id = wres.pending_gate_id
                     self._paused_workers[paused_gate_id] = {
@@ -262,6 +290,7 @@ class NeonOrchestrator:
                         "paused_tool": wres.paused_tool,
                         "remaining": list(remaining),
                         "results_by_task": dict(results_by_task),
+                        "step_hops": dict(step_hops),
                     }
                     while len(self._paused_workers) > self._max_paused:
                         self._paused_workers.popitem(last=False)
@@ -305,6 +334,7 @@ class NeonOrchestrator:
         paused_tool: Optional[str] = ctx.get("paused_tool")
         remaining: List[PlanStep] = list(ctx.get("remaining", []))
         results_by_task: Dict[str, WorkerResult] = dict(ctx.get("results_by_task", {}))
+        step_hops: Dict[str, int] = dict(ctx.get("step_hops", {}))
 
         if resolution != PermissionResolution.APPROVED:
             plan.status = "FAILED"
@@ -334,6 +364,7 @@ class NeonOrchestrator:
                 "paused_tool": wres.paused_tool,
                 "remaining": remaining,
                 "results_by_task": results_by_task,
+                "step_hops": dict(step_hops),
             }
             return {
                 "resumed": True,
@@ -344,7 +375,7 @@ class NeonOrchestrator:
             }
 
         # Continue executing remaining downstream DAG steps
-        await self._emit_handoff_envelopes(plan, step, wres, remaining)
+        await self._emit_handoff_envelopes(plan, step, wres, remaining, step_hops=step_hops)
         while remaining and wres.status == "COMPLETED":
             ready = [s for s in remaining if all(dep in results_by_task and results_by_task[dep].status == "COMPLETED" for dep in s.dependencies)]
             if not ready:
@@ -367,7 +398,7 @@ class NeonOrchestrator:
                 results_by_task[s.task_id] = wr
                 remaining.remove(s)
                 if wr.status == "COMPLETED":
-                    await self._emit_handoff_envelopes(plan, s, wr, remaining)
+                    await self._emit_handoff_envelopes(plan, s, wr, remaining, step_hops=step_hops)
                 if wr.status == "WAITING_APPROVAL" and wr.pending_gate_id:
                     next_pause = True
                     self._paused_workers[wr.pending_gate_id] = {
@@ -378,6 +409,7 @@ class NeonOrchestrator:
                         "paused_tool": wr.paused_tool,
                         "remaining": list(remaining),
                         "results_by_task": dict(results_by_task),
+                        "step_hops": dict(step_hops),
                     }
             if next_pause:
                 plan.status = "WAITING_APPROVAL"

@@ -45,6 +45,11 @@ class A2ABus:
     def bind_broadcast(self, broadcast: BroadcastFn) -> None:
         self._broadcast = broadcast
 
+    def is_broadcast_bound(self, broadcast: Optional[BroadcastFn] = None) -> bool:
+        if broadcast is None:
+            return self._broadcast is not None
+        return self._broadcast == broadcast
+
     def subscribe(self, agent_id: str, handler: A2AHandler) -> None:
         handlers = self._subscribers.setdefault(agent_id, [])
         if handler not in handlers:
