@@ -62,7 +62,13 @@ from database.db import db
 from engine.dag_executor import DagExecutor
 from hydrogen_router import HydrogenRouter
 from hydrogen_router.ast_slicer import ast_slicer
-from integrations import git_engine, glazewm, screen_capture
+from integrations import (
+    ComputerActionRequest,
+    computer_use,
+    git_engine,
+    glazewm,
+    screen_capture,
+)
 from mcp.client_pool import mcp_pool
 from neon import (
     a2a_bus,
@@ -285,6 +291,7 @@ def _wire_subsystems():
         resolve_gate=lambda gid, res, pk: _resolve_gate_and_resume(gid, res, passkey=pk, resolved_by="VOICE_LIVE"),
     )
     homelab_watchdog.bind_broadcast(manager.broadcast)
+    computer_use.bind_broadcast(manager.broadcast)
 
 
 async def _telegram_handle_command(text: str) -> str:
@@ -327,6 +334,7 @@ async def lifespan(_app: FastAPI):
     finally:
         if _window_push_task and not _window_push_task.done():
             _window_push_task.cancel()
+        await computer_use.shutdown()
         await homelab_watchdog.stop()
         await notification_router.stop()
         await watcher_supervisor.stop_all()
@@ -472,6 +480,7 @@ async def execute_command(req: CommandRequest):
 async def emergency_abort_agents():
     # Trigger synchronous abort signal first so any OS input injection halts immediately (< 50ms)
     permission_engine.trigger_abort()
+    await computer_use.stop_pip_stream()
     abort_stats = await dag_executor.abort_all()
     payload = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -479,6 +488,7 @@ async def emergency_abort_agents():
         "scope": "ALL_SUBAGENTS_AND_ACTIVE_DAGS",
         **abort_stats,
     }
+    await manager.broadcast("computer_use.status", computer_use.get_ghost_status())
     await manager.broadcast("agent.aborted", payload)
     return {
         "success": True,
@@ -1045,6 +1055,104 @@ async def toggle_screen_stream(payload: Dict[str, Any]):
 @app.post("/api/v1/context/screen/stream/frame")
 async def capture_screen_stream_frame():
     return await asyncio.to_thread(screen_capture.capture_differential_frame)
+
+
+# --- Ghost Desktop Computer Use, 2 fps PiP & Take Over Endpoints ---
+
+class GhostSessionRequest(BaseModel):
+    action: str = "start"
+    preferred_mode: str = "virtual_desktop"
+    probe_override: Optional[bool] = None
+    window_title: Optional[str] = None
+
+
+@app.get("/api/v1/computer_use/status")
+async def get_computer_use_status():
+    return {"success": True, **computer_use.get_ghost_status()}
+
+
+@app.post("/api/v1/computer_use/ghost")
+async def manage_ghost_desktop_session(req: Optional[GhostSessionRequest] = None):
+    body = req or GhostSessionRequest()
+    act = (body.action or "start").strip().lower()
+    if act == "stop":
+        status = computer_use.stop_ghost_session(reason="manual_stop", schedule_status=False)
+        await computer_use.stop_pip_stream()
+        await manager.broadcast("computer_use.status", status)
+        return {"success": True, **status}
+
+    status = computer_use.start_ghost_session(
+        preferred_mode=body.preferred_mode,
+        probe_override=body.probe_override,
+        window_title=body.window_title,
+        schedule_status=False,
+    )
+    await computer_use.start_pip_stream()
+    await manager.broadcast("computer_use.status", status)
+    return {"success": True, **status}
+
+
+@app.post("/api/v1/computer_use/takeover")
+async def takeover_computer_use():
+    status = computer_use.take_over(schedule_status=False)
+    await computer_use.stop_pip_stream()
+    await manager.broadcast("computer_use.status", status)
+    return {"success": True, **status}
+
+
+@app.post("/api/v1/computer_use/execute")
+async def execute_computer_use_action(req: ComputerActionRequest):
+    if computer_use.is_aborted():
+        return await computer_use.execute_action(req)
+
+    effective_payload = computer_use.effective_payload(req)
+
+    classification = permission_engine.classify_computer_action(
+        action_type=req.action_type,
+        target_label=req.target_label,
+        window_title=req.window_title,
+        payload=effective_payload,
+    )
+    tier = classification["tier"]
+
+    if classification.get("hard_blocked") or tier in (
+        PermissionTier.TIER_2_AMBER,
+        PermissionTier.TIER_3_CRITICAL,
+    ):
+        res = await computer_use.execute_action(req)
+        if res.get("status") == "WAITING_APPROVAL" and res.get("gate_id"):
+            gate = permission_engine.pending_gates.get(res["gate_id"])
+            if gate is not None:
+                await manager.broadcast("permission.gate.pending", gate.model_dump(mode="json"))
+        return res
+
+    was_active = bool(computer_use.get_ghost_status().get("active"))
+    keep_session = bool((req.payload or {}).get("keep_session", False))
+    if not was_active:
+        ghost_status = computer_use.start_ghost_session(
+            preferred_mode=req.preferred_mode or "virtual_desktop",
+            window_title=req.window_title or None,
+            schedule_status=False,
+        )
+        await computer_use.start_pip_stream()
+        await manager.broadcast("computer_use.status", ghost_status)
+    else:
+        ghost_status = computer_use.get_ghost_status()
+
+    res: Dict[str, Any] = {}
+    try:
+        res = await computer_use.execute_action(req)
+        res["ghost_mode"] = ghost_status["mode"]
+        res["target_desktop"] = ghost_status["target_desktop"]
+        return res
+    finally:
+        if (not was_active and not keep_session) or res.get("aborted"):
+            end_status = computer_use.stop_ghost_session(
+                reason="aborted" if res.get("aborted") else "action_complete",
+                schedule_status=False,
+            )
+            await computer_use.stop_pip_stream()
+            await manager.broadcast("computer_use.status", end_status)
 
 
 @app.post("/api/v1/glazewm/tile")

@@ -5,12 +5,15 @@ using Windows GDI / System.Drawing, encoding directly to Base64 PNG.
 """
 import base64
 import hashlib
+import io
 import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import Any, Dict, Optional
+
+from PIL import Image
 
 IS_WINDOWS = sys.platform == "win32"
 SCREENSHOT_DIR = Path(__file__).parent.parent / "temp_screenshots"
@@ -140,6 +143,58 @@ $bitmap.Dispose()
             "mime_type": "image/png",
             "image_b64": full_b64,
             "window_title": snap.get("window_title", "Active Desktop Window"),
+        }
+
+    def capture_pip_frame(self, max_width: int = 640) -> Dict[str, Any]:
+        """
+        Captures and downscales the active desktop frame for 2 fps PiP HUD streaming.
+        Always returns a complete, untruncated base64 PNG payload (with headless fallback).
+        """
+        max_w = max(1, int(max_width))
+        window_title = "Active Desktop Window"
+        img: Optional[Image.Image] = None
+
+        try:
+            snap = self.capture_active_window()
+            if isinstance(snap, dict):
+                window_title = str(snap.get("window_title") or window_title)
+                raw_bytes: Optional[bytes] = None
+                file_path = snap.get("file_path")
+                if file_path:
+                    fp = Path(file_path)
+                    if fp.exists():
+                        raw_bytes = fp.read_bytes()
+                if raw_bytes is None:
+                    b64_payload = snap.get("image_b64")
+                    if isinstance(b64_payload, str) and b64_payload and not b64_payload.endswith("...[truncated]"):
+                        raw_bytes = base64.b64decode(b64_payload)
+                if raw_bytes:
+                    with Image.open(io.BytesIO(raw_bytes)) as opened:
+                        img = opened.convert("RGB")
+        except Exception:
+            img = None
+
+        if img is None:
+            fallback_w = min(max_w, 320)
+            fallback_h = max(1, round(fallback_w * 9 / 16))
+            img = Image.new("RGB", (fallback_w, fallback_h), color=(15, 23, 42))
+
+        if img.width > max_w:
+            target_h = max(1, int(round(img.height * max_w / img.width)))
+            resampling = getattr(Image, "Resampling", Image)
+            img = img.resize((max_w, target_h), resampling.LANCZOS)
+
+        buf = io.BytesIO()
+        img.save(buf, format="PNG", optimize=True)
+        out_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+        return {
+            "success": True,
+            "image_b64": out_b64,
+            "mime_type": "image/png",
+            "width": img.width,
+            "height": img.height,
+            "window_title": window_title,
         }
 
 

@@ -20,6 +20,7 @@ import ctypes
 import inspect
 import io
 import re
+import socket
 import subprocess
 import sys
 import threading
@@ -70,6 +71,7 @@ class ComputerActionRequest(BaseModel):
     dag_id: str = "computer-use-direct"
     thread_id: Optional[str] = None
     triggered_while_away: bool = False
+    preferred_mode: Optional[str] = None
 
     @model_validator(mode="after")
     def _reconcile_action_fields(self) -> "ComputerActionRequest":
@@ -379,6 +381,31 @@ class WindowsUiaBackend:
             return {"ok": False, "error": f"SendInput failed: {exc}"}
 
 
+class GhostDesktopSession(BaseModel):
+    """Tracks isolated Ghost Desktop execution mode and 2 fps PiP streaming state."""
+
+    active: bool = False
+    mode: str = "foreground_guarded"
+    target_desktop: int = 1
+    perimeter_active: bool = False
+    fps: int = 2
+    window_title: str = "Ghost Desktop"
+    paused_by_user: bool = False
+    started_at: Optional[float] = None
+
+    def to_status_dict(self) -> Dict[str, Any]:
+        return {
+            "active": self.active,
+            "mode": self.mode,
+            "target_desktop": self.target_desktop,
+            "desktop_index": self.target_desktop,
+            "perimeter_active": self.perimeter_active,
+            "fps": self.fps,
+            "window_title": self.window_title,
+            "paused_by_user": self.paused_by_user,
+        }
+
+
 class HybridComputerUseEngine:
     """
     3-tier Windows 11 execution engine:
@@ -406,17 +433,287 @@ class HybridComputerUseEngine:
         self._resolve_runner = resolve_runner
         self._powershell_runner = powershell_runner
         self._abort_event = threading.Event()
+        self._broadcast_cb: Optional[Callable[[str, Dict[str, Any]], Any]] = None
+        self._ghost_session = GhostDesktopSession()
+        self._ghost_lock = threading.Lock()
+        self._pip_task: Optional[asyncio.Task[Any]] = None
+        self._pip_interval_sec: float = 0.5
+        self._pending_status_tasks: set[asyncio.Task[Any]] = set()
 
         if register_abort_hook and hasattr(self._permission_engine, "register_abort_hook"):
             self._permission_engine.register_abort_hook(self.abort)
 
-    def abort(self) -> None:
-        """Immediately halt pending or in-flight OS input operations."""
+    def bind_broadcast(self, broadcast_fn: Optional[Callable[[str, Dict[str, Any]], Any]]) -> None:
+        """Bind WebSocket broadcast callback `(event_type, payload)` for HUD Ghost Desktop telemetry."""
+        self._broadcast_cb = broadcast_fn
+
+    def _probe_virtual_desktop(self) -> bool:
+        """Probe Windows Virtual Desktop #2 availability via `pyvda` without raising COM errors."""
+        if not IS_WINDOWS:
+            return False
+        try:
+            import pyvda  # type: ignore[import-not-found]
+
+            desktops = pyvda.get_virtual_desktops()
+            return len(list(desktops)) >= 2
+        except Exception:
+            return False
+
+    def _probe_rdp_loopback(self) -> bool:
+        """Probe localhost RDP loopback session availability cleanly."""
+        if not IS_WINDOWS:
+            return False
+        try:
+            with socket.create_connection(("127.0.0.1", 3389), timeout=0.05):
+                return True
+        except Exception:
+            return False
+
+    def _resolve_ghost_mode(
+        self,
+        preferred_mode: str,
+        probe_override: Optional[bool],
+    ) -> Tuple[str, int]:
+        pref = (preferred_mode or "virtual_desktop").strip().lower()
+        if pref == "virtual_desktop":
+            available = probe_override if probe_override is not None else self._probe_virtual_desktop()
+            return ("virtual_desktop", 2) if available else ("foreground_guarded", 1)
+        if pref == "rdp_loopback":
+            available = probe_override if probe_override is not None else self._probe_rdp_loopback()
+            return ("rdp_loopback", 2) if available else ("foreground_guarded", 1)
+        return ("foreground_guarded", 1)
+
+    async def _emit_event(self, event_type: str, payload: Dict[str, Any]) -> None:
+        if self._broadcast_cb is None:
+            return
+        try:
+            await _call_maybe_async(self._broadcast_cb, event_type, payload)
+        except Exception:
+            pass
+
+    async def emit_status(self) -> Dict[str, Any]:
+        status = self.get_ghost_status()
+        await self._emit_event("computer_use.status", status)
+        return status
+
+    def _schedule_status_emit(self) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = loop.create_task(self.emit_status())
+        self._pending_status_tasks.add(task)
+        task.add_done_callback(self._pending_status_tasks.discard)
+
+    def _cancel_pip_task_sync(self) -> None:
+        task = self._pip_task
+        if task is None or task.done():
+            self._pip_task = None
+            return
+        try:
+            task_loop = task.get_loop()
+            if task_loop.is_closed():
+                self._pip_task = None
+                return
+            try:
+                running_loop = asyncio.get_running_loop()
+            except RuntimeError:
+                running_loop = None
+            if running_loop is task_loop:
+                task.cancel()
+            else:
+                task_loop.call_soon_threadsafe(task.cancel)
+        except Exception:
+            self._pip_task = None
+
+    async def start_pip_stream(self) -> None:
+        """Ensure the 2 fps PiP background stream loop is running on the active event loop."""
+        if not self._ghost_session.active or self.is_aborted():
+            return
+        if self._pip_task is None or self._pip_task.done():
+            self._pip_task = asyncio.create_task(self._pip_stream_loop())
+
+    async def stop_pip_stream(self) -> None:
+        """Cancel the 2 fps PiP stream loop and flush any same-loop status emissions."""
+        task = self._pip_task
+        self._pip_task = None
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+
+        if task is not None and not task.done() and running_loop is not None:
+            if task.get_loop() is running_loop:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
+            elif not task.get_loop().is_closed():
+                task.get_loop().call_soon_threadsafe(task.cancel)
+
+        if running_loop is not None and self._pending_status_tasks:
+            for pending in list(self._pending_status_tasks):
+                if not pending.done() and pending.get_loop() is running_loop:
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await pending
+
+    async def emit_pip_frame(self) -> Optional[Dict[str, Any]]:
+        """Capture and broadcast a single 2 fps PiP frame (`computer_use.frame`)."""
+        if not self._ghost_session.active or self.is_aborted():
+            return None
+
+        frame: Optional[Dict[str, Any]] = None
+        if self._screen_capture is not None and hasattr(self._screen_capture, "capture_pip_frame"):
+            frame = await _call_offloaded(self._screen_capture.capture_pip_frame, max_width=640)
+        else:
+            raw_b64 = await asyncio.to_thread(self._capture_base64_png, self._backend)
+            if raw_b64:
+                frame = {
+                    "success": True,
+                    "image_b64": raw_b64,
+                    "mime_type": "image/png",
+                    "window_title": self._ghost_session.window_title,
+                }
+
+        if not self._ghost_session.active or self.is_aborted():
+            return None
+        if not isinstance(frame, dict):
+            return None
+
+        image_b64 = frame.get("image_b64")
+        if not isinstance(image_b64, str) or not image_b64 or image_b64.endswith("...[truncated]"):
+            return None
+
+        payload = {
+            "image_b64": image_b64,
+            "fps": 2,
+            "window_title": str(frame.get("window_title") or self._ghost_session.window_title),
+            "mime_type": str(frame.get("mime_type") or "image/png"),
+            "mode": self._ghost_session.mode,
+            "target_desktop": self._ghost_session.target_desktop,
+        }
+        await self._emit_event("computer_use.frame", payload)
+        return payload
+
+    async def _pip_stream_loop(self) -> None:
+        """Background 2 fps (0.5s interval) PiP frame broadcaster."""
+        try:
+            while self._ghost_session.active and not self.is_aborted():
+                try:
+                    await self.emit_pip_frame()
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    pass
+                if not self._ghost_session.active or self.is_aborted():
+                    break
+                await asyncio.sleep(self._pip_interval_sec)
+        except asyncio.CancelledError:
+            return
+
+    def get_ghost_status(self) -> Dict[str, Any]:
+        with self._ghost_lock:
+            status = self._ghost_session.to_status_dict()
+        status["aborted"] = self.is_aborted()
+        return status
+
+    def start_ghost_session(
+        self,
+        preferred_mode: str = "virtual_desktop",
+        probe_override: Optional[bool] = None,
+        window_title: Optional[str] = None,
+        schedule_status: bool = True,
+    ) -> Dict[str, Any]:
+        """
+        Start or refresh a Ghost Desktop session, probing Virtual Desktop #2 / RDP loopback
+        and falling back cleanly to `foreground_guarded` when unavailable.
+        """
+        perm_aborted = bool(
+            self._permission_engine is not None
+            and hasattr(self._permission_engine, "is_aborted")
+            and self._permission_engine.is_aborted()
+        )
+        with self._ghost_lock:
+            if self._ghost_session.paused_by_user and not perm_aborted:
+                self._abort_event.clear()
+
+            mode, target_desktop = self._resolve_ghost_mode(preferred_mode, probe_override)
+            self._ghost_session.active = True
+            self._ghost_session.mode = mode
+            self._ghost_session.target_desktop = target_desktop
+            self._ghost_session.perimeter_active = True
+            self._ghost_session.paused_by_user = False
+            self._ghost_session.started_at = time.time()
+            self._ghost_session.window_title = window_title or f"Ghost Desktop #{target_desktop} ({mode})"
+            status = self._ghost_session.to_status_dict()
+        status["aborted"] = self.is_aborted()
+
+        if schedule_status:
+            self._schedule_status_emit()
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+            if loop is not None and not status["aborted"] and (self._pip_task is None or self._pip_task.done()):
+                self._pip_task = loop.create_task(self._pip_stream_loop())
+
+        return status
+
+    def stop_ghost_session(
+        self,
+        reason: str = "stopped",
+        schedule_status: bool = True,
+    ) -> Dict[str, Any]:
+        """Stop the active Ghost Desktop session, lower perimeter guard, and stop 2 fps PiP."""
+        with self._ghost_lock:
+            self._ghost_session.active = False
+            self._ghost_session.perimeter_active = False
+            status = self._ghost_session.to_status_dict()
+        self._cancel_pip_task_sync()
+        status["aborted"] = self.is_aborted()
+        status["reason"] = reason
+        if schedule_status:
+            self._schedule_status_emit()
+        return status
+
+    def take_over(self, schedule_status: bool = True) -> Dict[str, Any]:
+        """
+        Human Take Over: immediately halt agent OS control, lower perimeter guard,
+        and stop the 2 fps PiP stream.
+        """
         self._abort_event.set()
+        with self._ghost_lock:
+            self._ghost_session.active = False
+            self._ghost_session.perimeter_active = False
+            self._ghost_session.paused_by_user = True
+            status = self._ghost_session.to_status_dict()
+        self._cancel_pip_task_sync()
+        status["aborted"] = self.is_aborted()
+        status["taken_over"] = True
+        if schedule_status:
+            self._schedule_status_emit()
+        return status
+
+    async def shutdown(self) -> None:
+        """Cleanly stop Ghost Desktop session and background PiP task on daemon shutdown."""
+        self.stop_ghost_session(reason="shutdown", schedule_status=False)
+        await self.stop_pip_stream()
+
+    def abort(self) -> None:
+        """Immediately halt pending or in-flight OS input operations and stop Ghost Desktop."""
+        self._abort_event.set()
+        with self._ghost_lock:
+            was_active = self._ghost_session.active or self._ghost_session.perimeter_active
+            self._ghost_session.active = False
+            self._ghost_session.perimeter_active = False
+        self._cancel_pip_task_sync()
+        if was_active:
+            self._schedule_status_emit()
 
     def reset_abort(self) -> None:
-        """Clear local engine abort flag."""
+        """Clear local engine abort flag and takeover pause state."""
         self._abort_event.clear()
+        with self._ghost_lock:
+            self._ghost_session.paused_by_user = False
 
     def is_aborted(self) -> bool:
         """True if either the engine abort event or global permission_engine abort is active."""
@@ -521,6 +818,9 @@ class HybridComputerUseEngine:
             "rows": rows,
             "mime_type": "image/png",
         }
+
+    def effective_payload(self, req: ComputerActionRequest) -> Dict[str, Any]:
+        return self._effective_payload(req)
 
     def _effective_payload(self, req: ComputerActionRequest) -> Dict[str, Any]:
         payload = dict(req.payload or {})
