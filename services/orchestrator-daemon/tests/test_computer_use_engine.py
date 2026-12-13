@@ -577,3 +577,70 @@ async def test_screenshot_action_returns_ok_with_image_and_never_calls_send_inpu
     assert img.format == "PNG"
     assert img.size == (320, 240)
 
+
+@pytest.mark.asyncio
+async def test_windows_uia_backend_initializes_com_in_worker_thread(monkeypatch):
+    import threading
+    import types
+
+    cu_mod = sys.modules["integrations.computer_use"]
+
+    main_tid = threading.get_ident()
+    events = []
+
+    class FakeInitializer:
+        def __enter__(self):
+            events.append(("enter", threading.get_ident()))
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            events.append(("exit", threading.get_ident()))
+            return False
+
+    class FakeInvokePattern:
+        def Invoke(self):
+            events.append(("invoke", threading.get_ident()))
+
+    class FakeControl:
+        Name = "Save"
+
+        def Exists(self, max_search_time=0.0, search_interval=0.0):
+            return True
+
+        def GetInvokePattern(self):
+            return FakeInvokePattern()
+
+    class FakeWindow:
+        Name = "Notepad"
+
+        def Exists(self, max_search_time=0.0, search_interval=0.0):
+            return True
+
+        def Control(self, searchDepth=8, SubName=""):
+            return FakeControl()
+
+    fake_auto = types.ModuleType("uiautomation")
+    fake_auto.UIAutomationInitializerInThread = FakeInitializer
+    fake_auto.GetRootControl = lambda: FakeWindow()
+    fake_auto.WindowControl = lambda searchDepth=2, SubName="": FakeWindow()
+
+    monkeypatch.setattr(cu_mod, "IS_WINDOWS", True)
+    monkeypatch.setitem(sys.modules, "uiautomation", fake_auto)
+
+    engine = HybridComputerUseEngine(
+        backend=WindowsUiaBackend(),
+        permission_eng=PermissionEngine(),
+    )
+    res = await engine.execute(
+        ComputerActionRequest(action="click", target_label="Save", window_title="Notepad")
+    )
+    assert res["ok"] is True
+    assert res["layer"] == "UIA"
+    assert len(events) == 3
+    assert [e[0] for e in events] == ["enter", "invoke", "exit"]
+    worker_tid = events[0][1]
+    assert worker_tid != main_tid
+    assert events[1][1] == worker_tid
+    assert events[2][1] == worker_tid
+
+

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import ctypes
 import inspect
 import io
@@ -166,70 +167,72 @@ class WindowsUiaBackend:
                 "reason": f"uiautomation unavailable: {exc}",
             }
 
+        initializer = getattr(auto, "UIAutomationInitializerInThread", contextlib.nullcontext)
         try:
-            root = auto.GetRootControl()
-            if window:
-                win_ctrl = auto.WindowControl(searchDepth=2, SubName=window)
-                if win_ctrl.Exists(0.03, 0.01):
-                    root = win_ctrl
+            with initializer():
+                root = auto.GetRootControl()
+                if window:
+                    win_ctrl = auto.WindowControl(searchDepth=2, SubName=window)
+                    if win_ctrl.Exists(0.03, 0.01):
+                        root = win_ctrl
 
-            action_norm = (action or "").strip().lower()
-            if action_norm in {"uia_read", "focus_inspect"}:
-                focused = auto.GetFocusedControl()
+                action_norm = (action or "").strip().lower()
+                if action_norm in {"uia_read", "focus_inspect"}:
+                    focused = auto.GetFocusedControl()
+                    return {
+                        "ok": True,
+                        "handled": True,
+                        "layer": "UIA",
+                        "focused_name": getattr(focused, "Name", "") if focused else "",
+                        "window_name": getattr(root, "Name", ""),
+                        "latency_ms": round((time.perf_counter() - started) * 1000, 2),
+                    }
+
+                if action_norm == "screenshot":
+                    return {
+                        "ok": False,
+                        "handled": False,
+                        "reason": "screenshot delegates to Layer 3 capture.",
+                    }
+
+                if not target:
+                    return {"ok": False, "handled": False, "reason": "No target_label for UIA lookup."}
+
+                ctrl = root.Control(searchDepth=8, SubName=target)
+                if not ctrl.Exists(0.03, 0.01):
+                    return {
+                        "ok": False,
+                        "handled": False,
+                        "reason": f"UIA control '{target}' not found.",
+                    }
+
+                if action_norm in {"type", "type_draft"}:
+                    value_to_set = text if text is not None else str((payload or {}).get("text", ""))
+                    vp = ctrl.GetValuePattern()
+                    if vp is not None:
+                        vp.SetValue(value_to_set)
+                    else:
+                        ctrl.SendKeys(value_to_set)
+                elif action_norm == "double_click":
+                    ctrl.DoubleClick()
+                elif action_norm == "right_click":
+                    ctrl.RightClick()
+                elif action_norm == "focus_window":
+                    ctrl.SetFocus()
+                else:
+                    inv = ctrl.GetInvokePattern()
+                    if inv is not None:
+                        inv.Invoke()
+                    else:
+                        ctrl.Click()
+
                 return {
                     "ok": True,
                     "handled": True,
                     "layer": "UIA",
-                    "focused_name": getattr(focused, "Name", "") if focused else "",
-                    "window_name": getattr(root, "Name", ""),
+                    "control_name": getattr(ctrl, "Name", target),
                     "latency_ms": round((time.perf_counter() - started) * 1000, 2),
                 }
-
-            if action_norm == "screenshot":
-                return {
-                    "ok": False,
-                    "handled": False,
-                    "reason": "screenshot delegates to Layer 3 capture.",
-                }
-
-            if not target:
-                return {"ok": False, "handled": False, "reason": "No target_label for UIA lookup."}
-
-            ctrl = root.Control(searchDepth=8, SubName=target)
-            if not ctrl.Exists(0.03, 0.01):
-                return {
-                    "ok": False,
-                    "handled": False,
-                    "reason": f"UIA control '{target}' not found.",
-                }
-
-            if action_norm in {"type", "type_draft"}:
-                value_to_set = text if text is not None else str((payload or {}).get("text", ""))
-                vp = ctrl.GetValuePattern()
-                if vp is not None:
-                    vp.SetValue(value_to_set)
-                else:
-                    ctrl.SendKeys(value_to_set)
-            elif action_norm == "double_click":
-                ctrl.DoubleClick()
-            elif action_norm == "right_click":
-                ctrl.RightClick()
-            elif action_norm == "focus_window":
-                ctrl.SetFocus()
-            else:
-                inv = ctrl.GetInvokePattern()
-                if inv is not None:
-                    inv.Invoke()
-                else:
-                    ctrl.Click()
-
-            return {
-                "ok": True,
-                "handled": True,
-                "layer": "UIA",
-                "control_name": getattr(ctrl, "Name", target),
-                "latency_ms": round((time.perf_counter() - started) * 1000, 2),
-            }
         except Exception as exc:
             return {
                 "ok": False,
