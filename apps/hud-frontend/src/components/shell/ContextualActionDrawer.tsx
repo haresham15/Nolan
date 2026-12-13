@@ -17,6 +17,27 @@ import {
   X,
 } from "lucide-react";
 
+export interface ContextDrawerPinTransition {
+  manualPin: boolean;
+  inspectorOpen: boolean;
+}
+
+/**
+ * Computes the next pin and open state when toggling the Contextual Action Drawer pin button.
+ * Unpinning while the contextual queue is already empty immediately collapses the drawer.
+ */
+export function toggleContextDrawerPin(params: {
+  manualPin: boolean;
+  hasActiveContext: boolean;
+  inspectorOpen: boolean;
+}): ContextDrawerPinTransition {
+  const nextPin = !params.manualPin;
+  if (!nextPin && !params.hasActiveContext) {
+    return { manualPin: false, inspectorOpen: false };
+  }
+  return { manualPin: nextPin, inspectorOpen: params.inspectorOpen };
+}
+
 export function ContextualActionDrawer() {
   const inspectorOpen = useNolanHudStore((s) => s.inspectorOpen);
   const setInspectorOpen = useNolanHudStore((s) => s.setInspectorOpen);
@@ -81,7 +102,19 @@ export function ContextualActionDrawer() {
       }
     };
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    const handleTogglePin = () => {
+    const next = toggleContextDrawerPin({
+      manualPin,
+      hasActiveContext,
+      inspectorOpen,
+    });
+    setManualPin(next.manualPin);
+    if (next.inspectorOpen !== inspectorOpen) {
+      setInspectorOpen(next.inspectorOpen);
+    }
+  };
+
+  return () => window.removeEventListener("keydown", handleKeyDown);
   }, [inspectorOpen, hasActiveContext, setInspectorOpen]);
 
   if (!inspectorOpen) return null;
@@ -119,6 +152,18 @@ export function ContextualActionDrawer() {
     setInspectorOpen(false);
   };
 
+  const handleTogglePin = () => {
+    const next = toggleContextDrawerPin({
+      manualPin,
+      hasActiveContext,
+      inspectorOpen,
+    });
+    setManualPin(next.manualPin);
+    if (next.inspectorOpen !== inspectorOpen) {
+      setInspectorOpen(next.inspectorOpen);
+    }
+  };
+
   return (
     <aside
       aria-label="Contextual action drawer"
@@ -146,7 +191,7 @@ export function ContextualActionDrawer() {
         <div className="flex items-center gap-1">
           <button
             type="button"
-            onClick={() => setManualPin((prev) => !prev)}
+            onClick={handleTogglePin}
             aria-pressed={manualPin}
             title={manualPin ? "Unpin (auto-hide when queue empties)" : "Pin drawer open"}
             aria-label={manualPin ? "Unpin drawer" : "Pin drawer open"}
@@ -255,26 +300,32 @@ export function ContextualActionDrawer() {
               const isTier3 = gate.tier >= 3;
               const isBusy = resolvingGateId === gate.gate_id;
 
-              return (
+              const handleTogglePin = () => {
+    const next = toggleContextDrawerPin({
+      manualPin,
+      hasActiveContext,
+      inspectorOpen,
+    });
+    setManualPin(next.manualPin);
+    if (next.inspectorOpen !== inspectorOpen) {
+      setInspectorOpen(next.inspectorOpen);
+    }
+  };
+
+  return (
                 <div
                   key={gate.gate_id}
                   className={`rounded-lg p-3 bg-[#0D1117]/95 border space-y-2 ${
-                    isTier3 ? "border-[#FF4D1C]/60" : "border-[#FF9E3D]/45"
+                    isTier3 ? "border-[#FF4D1C]/60" : "border-[#FF4D1C]/45"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
                       <ShieldAlert
-                        className={`w-3.5 h-3.5 shrink-0 ${
-                          isTier3 ? "text-[#FF4D1C]" : "text-[#FF9E3D]"
-                        }`}
+                        className="w-3.5 h-3.5 shrink-0 text-[#FF4D1C]"
                         aria-hidden="true"
                       />
-                      <span
-                        className={`font-mono text-[11px] font-semibold ${
-                          isTier3 ? "text-[#FF4D1C]" : "text-[#FF9E3D]"
-                        }`}
-                      >
+                      <span className="font-mono text-[11px] font-semibold text-[#FF4D1C]">
                         Tier-{gate.tier} Gate
                       </span>
                     </div>

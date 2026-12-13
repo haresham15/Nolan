@@ -4,7 +4,9 @@ import { getMiniOrbTheme } from "../src/components/NolanMiniOrb";
 import {
   parseSpotlightInput,
   filterSpotlightEntries,
+  resolveSpotlightSubmit,
 } from "../src/components/SpotlightCommandBar";
+import { toggleContextDrawerPin } from "../src/components/shell/ContextualActionDrawer";
 import type { AgentCapability, AntigravityProject } from "../src/store/hudStore";
 
 describe("Persistent Global Layer behavior", () => {
@@ -126,5 +128,71 @@ describe("Persistent Global Layer behavior", () => {
 
     const protocolMatches = filterSpotlightEntries("deep sprint", projects, capabilities);
     expect(protocolMatches.some((e) => e.kind === "protocol")).toBe(true);
+  });
+
+  it("prioritizes keyboard-selected @agent candidate over raw partial @alias on Spotlight submit", () => {
+    const capabilities: AgentCapability[] = [
+      {
+        agent_id: "homelab-qwen-35b",
+        display_name: "HomeLab Qwen 35B",
+        skills: ["code_audit", "telemetry"],
+        cost_tier: "local_free",
+        online: true,
+        avg_latency_ms: 42,
+      },
+    ];
+
+    const entries = filterSpotlightEntries("@qwen audit telemetry", [], capabilities);
+    expect(entries[0]).toMatchObject({ kind: "a2a", toAgent: "qwen", message: "audit telemetry" });
+    expect(entries[1]).toMatchObject({ kind: "agent", agentId: "homelab-qwen-35b" });
+
+    expect(resolveSpotlightSubmit("@qwen audit telemetry", entries, 1)).toEqual({
+      mode: "entry",
+      entry: entries[1],
+    });
+    expect(resolveSpotlightSubmit("@qwen audit telemetry", entries, 0)).toEqual({
+      mode: "entry",
+      entry: entries[0],
+    });
+    expect(resolveSpotlightSubmit("@qwen audit telemetry", [], 0)).toEqual({
+      mode: "a2a",
+      toAgent: "qwen",
+      message: "audit telemetry",
+    });
+  });
+
+  it("collapses ContextualActionDrawer immediately when unpinned while queue is empty", () => {
+    expect(
+      toggleContextDrawerPin({
+        manualPin: true,
+        hasActiveContext: false,
+        inspectorOpen: true,
+      })
+    ).toEqual({
+      manualPin: false,
+      inspectorOpen: false,
+    });
+
+    expect(
+      toggleContextDrawerPin({
+        manualPin: true,
+        hasActiveContext: true,
+        inspectorOpen: true,
+      })
+    ).toEqual({
+      manualPin: false,
+      inspectorOpen: true,
+    });
+
+    expect(
+      toggleContextDrawerPin({
+        manualPin: false,
+        hasActiveContext: false,
+        inspectorOpen: true,
+      })
+    ).toEqual({
+      manualPin: true,
+      inspectorOpen: true,
+    });
   });
 });

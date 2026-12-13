@@ -280,6 +280,36 @@ export function filterSpotlightEntries(
   return ranked;
 }
 
+export type SpotlightSubmitResolution =
+  | { mode: "entry"; entry: SpotlightEntry }
+  | { mode: "a2a"; toAgent: string; message: string }
+  | { mode: "command"; text: string }
+  | { mode: "noop" };
+
+/**
+ * Resolves Enter-key submission in Spotlight: prioritizes the highlighted entry
+ * (e.g., an arrow-selected `@agent` candidate) before falling back to raw input parsing.
+ */
+export function resolveSpotlightSubmit(
+  query: string,
+  entries: SpotlightEntry[],
+  selectedIndex: number
+): SpotlightSubmitResolution {
+  const activeEntry = entries[selectedIndex];
+  if (activeEntry) {
+    return { mode: "entry", entry: activeEntry };
+  }
+
+  const parsed = parseSpotlightInput(query);
+  if (parsed.kind === "a2a") {
+    return { mode: "a2a", toAgent: parsed.toAgent, message: parsed.message };
+  }
+  if (parsed.text.length > 0) {
+    return { mode: "command", text: parsed.text };
+  }
+  return { mode: "noop" };
+}
+
 export function SpotlightCommandBar() {
   const spotlightOpen = useNolanHudStore((s) => s.spotlightOpen);
   const setSpotlightOpen = useNolanHudStore((s) => s.setSpotlightOpen);
@@ -346,7 +376,8 @@ export function SpotlightCommandBar() {
     }
 
     if (entry.kind === "agent" && entry.agentId) {
-      setQuery(`@${entry.agentId} `);
+      const parsed = parseSpotlightInput(query);
+      setQuery(parsed.kind === "a2a" ? `@${entry.agentId} ${parsed.message}` : `@${entry.agentId} `);
       inputRef.current?.focus();
       return;
     }
@@ -388,21 +419,18 @@ export function SpotlightCommandBar() {
   };
 
   const handleSubmit = () => {
-    const parsed = parseSpotlightInput(query);
-    if (parsed.kind === "a2a") {
-      void dispatchA2AMessage(parsed.toAgent, parsed.message, "DELEGATE");
+    const resolution = resolveSpotlightSubmit(query, entries, selectedIndex);
+    if (resolution.mode === "entry") {
+      void executeEntry(resolution.entry);
+      return;
+    }
+    if (resolution.mode === "a2a") {
+      void dispatchA2AMessage(resolution.toAgent, resolution.message, "DELEGATE");
       closeAndReset();
       return;
     }
-
-    const activeEntry = entries[selectedIndex];
-    if (activeEntry) {
-      void executeEntry(activeEntry);
-      return;
-    }
-
-    if (parsed.text.length > 0) {
-      void sendCommand(parsed.text);
+    if (resolution.mode === "command") {
+      void sendCommand(resolution.text);
       closeAndReset();
     }
   };
