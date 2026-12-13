@@ -1,0 +1,381 @@
+"""
+TDD Suite for Task 11: Hybrid 3-Tier Windows 11 Computer Access Engine.
+Tests Layer 2 scripting bridges, Layer 1 UIA priority, Layer 3 Set-of-Marks + SendInput,
+4-tier permission classification/gating/hard-blocks, and mid-execution kill-switch abort.
+"""
+import base64
+import io
+import sys
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+import pytest
+from PIL import Image
+
+daemon_dir = Path(__file__).resolve().parent.parent
+root_dir = daemon_dir.parent.parent
+sys.path.insert(0, str(daemon_dir))
+sys.path.insert(0, str(root_dir / "packages" / "contracts" / "python"))
+sys.path.insert(0, str(root_dir / "packages" / "hydrogen-router"))
+sys.path.insert(0, str(root_dir / "packages" / "voice-pipeline"))
+sys.path.insert(0, str(root_dir / "packages" / "mcp-servers"))
+
+from contracts.schemas import ComputerUseAction, PermissionTier
+from integrations.computer_use import (
+    ComputerActionRequest,
+    HybridComputerUseEngine,
+    WindowsUiaBackend,
+)
+from security.permission_engine import PermissionEngine
+
+
+@pytest.mark.asyncio
+async def test_prefers_uia_over_vision_and_respects_abort():
+    calls = []
+
+    class FakeBackend:
+        def uia_find_and_invoke(self, target, window, action):
+            calls.append("uia")
+            return {"ok": True, "layer": "UIA", "latency_ms": 12.0}
+
+        def send_input(self, x, y, action):
+            calls.append("vision")
+            return {"ok": True}
+
+    perm = PermissionEngine()
+    engine = HybridComputerUseEngine(backend=FakeBackend(), permission_eng=perm)
+    res = await engine.execute(
+        ComputerActionRequest(action="click", target_label="Save", window_title="Notepad")
+    )
+    assert res["ok"] is True
+    assert res["layer"] == "UIA"
+    assert calls == ["uia"]
+
+    # Kill switch prevents input injection
+    engine.abort()
+    aborted = await engine.execute(
+        ComputerActionRequest(
+            action="click",
+            target_label="CanvasNode",
+            window_title="Resolve",
+            coordinates={"x": 120, "y": 240},
+        )
+    )
+    assert aborted["ok"] is False
+    assert aborted["aborted"] is True
+    assert "vision" not in calls
+
+
+def test_set_of_marks_grid_overlay_generates_png_and_marks():
+    engine = HybridComputerUseEngine(permission_eng=PermissionEngine())
+    som = engine.build_set_of_marks_grid(width=400, height=300, cols=4, rows=3)
+    assert len(som["marks"]) == 12
+    assert som["marks"][0]["id"] == 1
+    assert som["marks"][0]["bbox"] == [0, 0, 100, 100]
+    assert som["marks"][0]["x"] == 50
+    assert som["marks"][0]["y"] == 50
+    assert som["marks"][-1]["id"] == 12
+    assert som["image_b64"]
+
+    raw = base64.b64decode(som["image_b64"])
+    img = Image.open(io.BytesIO(raw))
+    assert img.format == "PNG"
+    assert img.size == (400, 300)
+
+
+@pytest.mark.asyncio
+async def test_layer2_scripting_bridge_dispatches_before_uia_and_vision():
+    calls = []
+
+    class FakeBackend:
+        def uia_find_and_invoke(self, target, window, action):
+            calls.append("uia")
+            return {"ok": True}
+
+        def send_input(self, x, y, action):
+            calls.append("vision")
+            return {"ok": True}
+
+    class FakeGlazeWm:
+        def tile_deep_engineering_split(self):
+            calls.append("glazewm")
+            return {"success": True, "layout": "65_35_HORIZONTAL_SPLIT"}
+
+    class FakeGitEngine:
+        def get_diff(self, staged_only=False):
+            calls.append("git")
+            return {"success": True, "has_diff": False, "diff_text": ""}
+
+    class FakeDiaBridge:
+        rpc = AsyncMock(return_value={"ok": True, "clicked": "btn-1"})
+
+    def fake_resolve(req):
+        calls.append("resolve")
+        return {"ok": True, "handled": True, "timeline": "Main_Edit"}
+
+    def fake_ps(cmd):
+        calls.append(("ps", cmd))
+        return {"ok": True, "handled": True, "stdout": "pwsh-ok"}
+
+    perm = PermissionEngine()
+    engine = HybridComputerUseEngine(
+        backend=FakeBackend(),
+        permission_eng=perm,
+        glazewm_bridge=FakeGlazeWm(),
+        git_bridge=FakeGitEngine(),
+        dia_hub=FakeDiaBridge(),
+        resolve_runner=fake_resolve,
+        powershell_runner=fake_ps,
+    )
+
+    # GlazeWM bridge
+    r_glaze = await engine.execute_action(
+        ComputerUseAction(action_type="glazewm_switch", app_bridge="glazewm", target_label="Split")
+    )
+    assert r_glaze["ok"] is True
+    assert r_glaze["layer"] == "SCRIPTING_BRIDGE"
+    assert r_glaze["bridge"] == "glazewm"
+
+    # Git bridge (Tier 0 read)
+    r_git = await engine.execute(
+        ComputerActionRequest(action="uia_read", app_bridge="git_engine", payload={"op": "diff"})
+    )
+    assert r_git["ok"] is True
+    assert r_git["layer"] == "SCRIPTING_BRIDGE"
+    assert r_git["bridge"] == "git_engine"
+
+    # Dia DOM RPC bridge
+    r_dia = await engine.execute(
+        ComputerActionRequest(
+            action="click",
+            app_bridge="dia_bridge",
+            target_label="Open Tab",
+            payload={"nolan_id": "btn-1"},
+        )
+    )
+    assert r_dia["ok"] is True
+    assert r_dia["layer"] == "SCRIPTING_BRIDGE"
+    assert r_dia["bridge"] == "dia_bridge"
+    FakeDiaBridge.rpc.assert_awaited_once()
+
+    # DaVinci Resolve hook
+    r_res = await engine.execute(
+        ComputerActionRequest(action="click", app_bridge="resolve", target_label="RenderQueue")
+    )
+    assert r_res["ok"] is True
+    assert r_res["layer"] == "SCRIPTING_BRIDGE"
+    assert r_res["bridge"] == "resolve"
+
+    # Safe PowerShell hook
+    r_ps = await engine.execute(
+        ComputerActionRequest(
+            action="uia_read",
+            app_bridge="powershell",
+            payload={"command": "Get-Process"},
+        )
+    )
+    assert r_ps["ok"] is True
+    assert r_ps["layer"] == "SCRIPTING_BRIDGE"
+    assert r_ps["bridge"] == "powershell"
+
+    assert "uia" not in calls
+    assert "vision" not in calls
+
+
+@pytest.mark.asyncio
+async def test_layer3_vision_som_fallback_and_send_input_with_mark_id():
+    calls = []
+
+    class FakeBackend:
+        def uia_find_and_invoke(self, target, window, action):
+            calls.append("uia_miss")
+            return {"ok": False, "handled": False, "reason": "Element not in UIA tree"}
+
+        def send_input(self, x, y, action):
+            calls.append(("send_input", x, y, action))
+            return {"ok": True, "injected": True}
+
+    class FakeCapture:
+        def capture_active_window(self):
+            img = Image.new("RGB", (400, 300), color=(20, 20, 30))
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            return {
+                "success": True,
+                "image_b64": base64.b64encode(buf.getvalue()).decode("ascii"),
+            }
+
+    perm = PermissionEngine()
+    engine = HybridComputerUseEngine(
+        backend=FakeBackend(),
+        permission_eng=perm,
+        capture_bridge=FakeCapture(),
+    )
+
+    res = await engine.execute(
+        ComputerActionRequest(
+            action="click",
+            target_label="CanvasNode",
+            window_title="DaVinci Resolve",
+            mark_id=1,
+        )
+    )
+    assert res["ok"] is True
+    assert res["layer"] == "VISION_SOM"
+    assert calls[0] == "uia_miss"
+    assert calls[1] == ("send_input", 50, 50, "click")
+    assert res["som_marks_count"] == 12
+
+
+@pytest.mark.asyncio
+async def test_tier3_hard_blocked_actions_refused_immediately():
+    calls = []
+
+    class FakeBackend:
+        def uia_find_and_invoke(self, target, window, action):
+            calls.append("uia")
+            return {"ok": True}
+
+        def send_input(self, x, y, action):
+            calls.append("send_input")
+            return {"ok": True}
+
+    perm = PermissionEngine()
+    engine = HybridComputerUseEngine(backend=FakeBackend(), permission_eng=perm)
+
+    for req in [
+        ComputerActionRequest(action="uia_read", target_label="Copy Password", window_title="1Password - Vault"),
+        ComputerActionRequest(action="click", target_label="Place Order", window_title="Robinhood Brokerage"),
+        ComputerActionRequest(action="click", target_label="Delete Key", window_title="Registry Editor - HKLM\\Software"),
+    ]:
+        res = await engine.execute(req)
+        assert res["ok"] is False
+        assert res["hard_blocked"] is True
+        assert res["tier"] == int(PermissionTier.TIER_3_CRITICAL)
+
+    assert calls == []
+    assert len(perm.pending_gates) == 0
+
+
+@pytest.mark.asyncio
+async def test_tier2_amber_actions_create_pending_gate_and_do_not_execute():
+    calls = []
+
+    class FakeBackend:
+        def uia_find_and_invoke(self, target, window, action):
+            calls.append("uia")
+            return {"ok": True}
+
+        def send_input(self, x, y, action):
+            calls.append("send_input")
+            return {"ok": True}
+
+    perm = PermissionEngine()
+    engine = HybridComputerUseEngine(backend=FakeBackend(), permission_eng=perm)
+
+    res = await engine.execute(
+        ComputerActionRequest(
+            action="click",
+            target_label="Send Email",
+            window_title="Outlook",
+            dag_id="dag-email-1",
+        )
+    )
+    assert res["ok"] is False
+    assert res["status"] == "WAITING_APPROVAL"
+    assert res["tier"] == int(PermissionTier.TIER_2_AMBER)
+    assert res["gate_id"] in perm.pending_gates
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_mid_execution_abort_halts_before_send_input():
+    calls = []
+    perm = PermissionEngine()
+    engine_holder = {}
+
+    class MidAbortBackend:
+        def uia_find_and_invoke(self, target, window, action):
+            calls.append("uia_miss")
+            # Simulate kill switch firing right after UIA misses, during vision prep
+            return {"ok": False, "handled": False}
+
+        def send_input(self, x, y, action):
+            calls.append("send_input")
+            return {"ok": True}
+
+    class AbortingCapture:
+        def capture_active_window(self):
+            calls.append("capture")
+            # Trigger global abort via permission_engine mid-loop before SendInput!
+            perm.trigger_abort()
+            img = Image.new("RGB", (400, 300), color=(0, 0, 0))
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            return {
+                "success": True,
+                "image_b64": base64.b64encode(buf.getvalue()).decode("ascii"),
+            }
+
+    engine = HybridComputerUseEngine(
+        backend=MidAbortBackend(),
+        permission_eng=perm,
+        capture_bridge=AbortingCapture(),
+    )
+    engine_holder["engine"] = engine
+
+    res = await engine.execute(
+        ComputerActionRequest(
+            action="click",
+            target_label="ColorWheel",
+            window_title="Resolve",
+            coordinates={"x": 200, "y": 150},
+        )
+    )
+    assert res["ok"] is False
+    assert res["aborted"] is True
+    assert "send_input" not in calls
+    assert calls == ["uia_miss", "capture"]
+
+    # Also test abort triggered inside UIA step directly halts before Layer 3 capture
+    perm.reset_abort()
+    engine.reset_abort()
+    calls.clear()
+
+    class UiaAbortBackend:
+        def uia_find_and_invoke(self, target, window, action):
+            calls.append("uia_abort")
+            engine_holder["engine"].abort()
+            return {"ok": False, "handled": False}
+
+        def send_input(self, x, y, action):
+            calls.append("send_input")
+            return {"ok": True}
+
+    engine2 = HybridComputerUseEngine(
+        backend=UiaAbortBackend(),
+        permission_eng=perm,
+        capture_bridge=AbortingCapture(),
+    )
+    engine_holder["engine"] = engine2
+
+    res2 = await engine2.execute(
+        ComputerActionRequest(
+            action="click",
+            target_label="ColorWheel",
+            window_title="Resolve",
+            coordinates={"x": 200, "y": 150},
+        )
+    )
+    assert res2["ok"] is False
+    assert res2["aborted"] is True
+    assert calls == ["uia_abort"]
+
+
+def test_windows_uia_backend_safe_fallback_without_uiautomation(monkeypatch):
+    backend = WindowsUiaBackend()
+    # Force uiautomation import to fail cleanly even on hosts where it might exist
+    monkeypatch.setitem(sys.modules, "uiautomation", None)
+    res = backend.uia_find_and_invoke("Save", "Notepad", "click")
+    assert res["ok"] is False
+    assert res["handled"] is False
