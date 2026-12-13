@@ -38,6 +38,12 @@
   }
 }
 
+html:has([data-nolan-transparent-window="true"]),
+html:has([data-nolan-transparent-window="true"]) body {
+  background: transparent !important;
+  overflow: hidden !important;
+}
+
 /* LAYER 0: Spatial Dot-Matrix Backdrop */
 .nolan-dot-matrix {
   background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px);

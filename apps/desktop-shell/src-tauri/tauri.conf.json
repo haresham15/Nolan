@@ -10,6 +10,7 @@
     "frontendDist": "../hud-frontend/out"
   },
   "app": {
+    "withGlobalTauri": true,
     "windows": [
       {
         "label": "splash",
@@ -35,10 +36,46 @@
         "decorations": false,
         "visible": false,
         "backgroundColor": "#06080C"
+      },
+      {
+        "label": "mini-orb",
+        "title": "N.O.L.A.N. Mini-Orb",
+        "url": "mini-orb.html",
+        "width": 112,
+        "height": 112,
+        "decorations": false,
+        "transparent": true,
+        "resizable": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "shadow": false,
+        "visible": true
+      },
+      {
+        "label": "perimeter",
+        "title": "N.O.L.A.N. OS Control Perimeter",
+        "url": "perimeter.html",
+        "decorations": false,
+        "transparent": true,
+        "resizable": false,
+        "fullscreen": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "focusable": false,
+        "shadow": false,
+        "visible": false
       }
     ],
     "security": {
-      "csp": null
+      "csp": null,
+      "capabilities": [
+        {
+          "identifier": "nolan-hud-windows",
+          "description": "Default core permissions and window dragging for N.O.L.A.N. HUD windows",
+          "windows": ["main", "mini-orb", "perimeter"],
+          "permissions": ["core:default", "core:window:allow-start-dragging"]
+        }
+      ]
     },
     "trayIcon": {
       "iconPath": "icons/icon.png",

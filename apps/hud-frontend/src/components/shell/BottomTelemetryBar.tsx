@@ -51,7 +51,31 @@ export function BottomTelemetryBar() {
     };
 
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+
+    const tauri = (window as any).__TAURI__;
+    let cancelled = false;
+    let unlistenKillSwitch: (() => void) | undefined;
+
+    if (tauri?.event?.listen) {
+      tauri.event
+        .listen("shortcut:kill_switch", () => {
+          void useNolanHudStore.getState().emergencyAbort();
+        })
+        .then((fn: () => void) => {
+          if (cancelled) {
+            fn();
+          } else {
+            unlistenKillSwitch = fn;
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      cancelled = true;
+      unlistenKillSwitch?.();
+      window.removeEventListener("keydown", handleKeyDown);
+    };
   }, [emergencyAbort]);
 
   const isMicActive =

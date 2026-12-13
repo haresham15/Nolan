@@ -905,6 +905,17 @@ const DEFAULT_TASK_HISTORY: DagHistoryItem[] = [
 let activeWs: WebSocket | null = null;
 let wsReconnectTimeout: any = null;
 
+export function syncPerimeterOverlay(active: boolean) {
+  if (typeof window !== "undefined") {
+    try {
+      const tauri = (window as any).__TAURI__;
+      if (tauri?.core?.invoke) {
+        tauri.core.invoke("set_perimeter_active", { active }).catch(() => {});
+      }
+    } catch {}
+  }
+}
+
 export function syncTaskbarBadge(count: number) {
   if (typeof window !== "undefined") {
     try {
@@ -1215,6 +1226,7 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.success !== false) {
+        syncPerimeterOverlay(false);
         set((state) => ({
           computerUseState: {
             ...state.computerUseState,
@@ -1679,6 +1691,7 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
       console.error("Failed to post abort to daemon:", e);
     }
     syncTaskbarBadge(0);
+    syncPerimeterOverlay(false);
     set((state) => ({
       commandState: "failed",
       voiceState: "idle",
@@ -2000,6 +2013,10 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
                 ].slice(0, 50),
               }));
             } else if (event_type === "computer_use.status") {
+              const perimeterActive = Boolean(
+                payload.perimeter_active ?? payload.perimeterActive ?? payload.active
+              );
+              syncPerimeterOverlay(perimeterActive);
               set((state) => ({
                 computerUseState: {
                   ...state.computerUseState,
@@ -2011,7 +2028,7 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
                       : typeof payload.target_desktop === "number"
                         ? payload.target_desktop
                         : state.computerUseState.targetDesktop,
-                  perimeterActive: Boolean(payload.perimeter_active ?? payload.perimeterActive ?? payload.active),
+                  perimeterActive,
                   lastUpdatedAt: new Date().toISOString(),
                 },
               }));
@@ -2133,6 +2150,7 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
               });
             } else if (event_type === "agent.aborted") {
               syncTaskbarBadge(0);
+              syncPerimeterOverlay(false);
               set((state) => ({
                 commandState: "failed",
                 voiceState: "idle",
