@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useJarvisHudStore, AntigravityProject } from "@/store/hudStore";
+import { CodeDiffViewer } from "@/components/CodeDiffViewer";
 import {
   FolderGit2,
   GitBranch,
@@ -21,6 +22,98 @@ import {
   Terminal,
 } from "lucide-react";
 
+export { CodeDiffViewer };
+
+export interface GitDiffResponse {
+  success: boolean;
+  has_diff: boolean;
+  diff_text: string;
+  files_changed: string[];
+  stats?: {
+    additions: number;
+    deletions: number;
+    total_files: number;
+  };
+  error?: string;
+}
+
+export interface AstContextSliceResult {
+  success: boolean;
+  symbols: string[];
+  compressed_code: string;
+  original_length?: number;
+  compressed_length?: number;
+  compression_ratio_pct?: number;
+}
+
+const DAEMON_BASE = "http://127.0.0.1:8420";
+
+/**
+ * Fetches live working tree git diff from the orchestrator daemon.
+ */
+export async function fetchGitDiff(baseUrl = DAEMON_BASE): Promise<GitDiffResponse> {
+  const res = await fetch(`${baseUrl}/api/v1/git/diff`);
+  if (!res.ok) {
+    return {
+      success: false,
+      has_diff: false,
+      diff_text: "",
+      files_changed: [],
+      error: `HTTP ${res.status}`,
+    };
+  }
+  return (await res.json()) as GitDiffResponse;
+}
+
+/**
+ * Reusable hook for requesting AST-compressed context slices from POST /api/v1/context/slice.
+ */
+export function useAstContextSlice(baseUrl = DAEMON_BASE) {
+  const [sliceResult, setSliceResult] = useState<AstContextSliceResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const requestSlice = useCallback(
+    async (params: {
+      code: string;
+      language: "python" | "typescript";
+      targetSymbols?: string[];
+    }) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await fetch(`${baseUrl}/api/v1/context/slice`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            code: params.code,
+            language: params.language,
+            target_symbols:
+              params.targetSymbols && params.targetSymbols.length > 0
+                ? params.targetSymbols
+                : undefined,
+          }),
+        });
+        if (!res.ok) {
+          throw new Error(`AST slice failed with HTTP ${res.status}`);
+        }
+        const data = (await res.json()) as AstContextSliceResult;
+        setSliceResult(data);
+        return data;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setError(msg);
+        return null;
+      } finally {
+        setLoading(false);
+      }
+    },
+    [baseUrl]
+  );
+
+  return { sliceResult, loading, error, requestSlice };
+}
+
 export function ProjectsView() {
   const {
     projects,
@@ -34,14 +127,13 @@ export function ProjectsView() {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [activeTab, setActiveTab] = useState<"projects" | "tree" | "diff">("projects");
-  const [diffData, setDiffData] = useState<any>(null);
+  const [diffData, setDiffData] = useState<GitDiffResponse | null>(null);
   const [revertStatus, setRevertStatus] = useState<string | null>(null);
   const [isSwitching, setIsSwitching] = useState(false);
 
   useEffect(() => {
     fetchProjects();
-    fetch("http://127.0.0.1:8420/api/v1/telemetry/git/diff")
-      .then((r) => r.json())
+    fetchGitDiff()
       .then((data) => setDiffData(data))
       .catch((e) => console.error("Failed to fetch git diff:", e));
   }, [fetchProjects]);
@@ -152,13 +244,13 @@ export function ProjectsView() {
       </div>
 
       {/* Navigation Tabs */}
-      <div className="flex items-center justify-between border-b-2 border-black pb-2 gap-4 flex-wrap">
+      <div className="flex items-center justify-between border-b border-white/10 pb-2 gap-4 flex-wrap">
         <div className="flex gap-2">
           <button
             onClick={() => setActiveTab("projects")}
-            className={`px-3.5 py-1.5 rounded-t font-mono text-xs font-bold transition-all border-2 border-b-0 cursor-pointer ${
+            className={`px-3.5 py-1.5 rounded-t font-mono text-xs font-bold transition-colors duration-150 motion-reduce:transition-none border border-b-0 cursor-pointer ${
               activeTab === "projects"
-                ? "bg-[#0D1117] text-[#00E5FF] border-black shadow-[2px_-2px_0px_#000000]"
+                ? "bg-[#0D1117] text-[#00E5FF] border-white/15"
                 : "border-transparent text-neutral-400 hover:text-white"
             }`}
           >
@@ -166,9 +258,9 @@ export function ProjectsView() {
           </button>
           <button
             onClick={() => setActiveTab("tree")}
-            className={`px-3.5 py-1.5 rounded-t font-mono text-xs font-bold transition-all border-2 border-b-0 cursor-pointer ${
+            className={`px-3.5 py-1.5 rounded-t font-mono text-xs font-bold transition-colors duration-150 motion-reduce:transition-none border border-b-0 cursor-pointer ${
               activeTab === "tree"
-                ? "bg-[#0D1117] text-[#00E5FF] border-black shadow-[2px_-2px_0px_#000000]"
+                ? "bg-[#0D1117] text-[#00E5FF] border-white/15"
                 : "border-transparent text-neutral-400 hover:text-white"
             }`}
           >
@@ -176,9 +268,9 @@ export function ProjectsView() {
           </button>
           <button
             onClick={() => setActiveTab("diff")}
-            className={`px-3.5 py-1.5 rounded-t font-mono text-xs font-bold transition-all border-2 border-b-0 cursor-pointer ${
+            className={`px-3.5 py-1.5 rounded-t font-mono text-xs font-bold transition-colors duration-150 motion-reduce:transition-none border border-b-0 cursor-pointer ${
               activeTab === "diff"
-                ? "bg-[#0D1117] text-[#00E5FF] border-black shadow-[2px_-2px_0px_#000000]"
+                ? "bg-[#0D1117] text-[#00E5FF] border-white/15"
                 : "border-transparent text-neutral-400 hover:text-white"
             }`}
           >
@@ -211,10 +303,10 @@ export function ProjectsView() {
               <div
                 key={proj.id}
                 onClick={() => handleSelectProject(proj)}
-                className={`p-4 rounded nolan-brutal-card cursor-pointer transition-all flex flex-col justify-between gap-3 ${
+                className={`p-4 rounded nolan-brutal-card cursor-pointer transition-colors duration-150 motion-reduce:transition-none flex flex-col justify-between gap-3 ${
                   isCurrent
-                    ? "border-[#00E5FF] shadow-[5px_5px_0px_#000000] bg-[#0E1522]"
-                    : "hover:border-[#00E5FF]/40 hover:-translate-y-0.5"
+                    ? "border-[#00E5FF] bg-[#0E1522]"
+                    : "hover:border-[#00E5FF]/40"
                 }`}
               >
                 <div>
@@ -339,9 +431,10 @@ export function ProjectsView() {
           </div>
 
           {diffData?.has_diff ? (
-            <div className="p-4 rounded bg-[#06080C] border border-black font-mono text-xs text-neutral-200 overflow-x-auto whitespace-pre max-h-[500px] shadow-inner">
-              {diffData.diff_text}
-            </div>
+            <CodeDiffViewer
+              diffText={diffData.diff_text}
+              fileName={diffData.files_changed?.join(", ") || current?.name || "Working Tree"}
+            />
           ) : (
             <div className="p-12 text-center text-neutral-500 font-mono text-xs rounded bg-[#0A0E15] border border-white/5">
               All files match HEAD. Working tree clean.
