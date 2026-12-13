@@ -161,8 +161,47 @@ class A2ABus:
             self._seen_cycles.popitem(last=False)
         return seen
 
+    async def _is_already_accepted(self, envelope: A2AMessageEnvelope) -> bool:
+        if self._db is not None:
+            accepted_rows = await self._db.run(
+                self._db.list_a2a_messages,
+                thread_id=envelope.thread_id,
+                limit=5000,
+                accepted_only=True,
+            )
+            for row in accepted_rows:
+                if row["msg_id"] == envelope.msg_id:
+                    if (
+                        row["thread_id"],
+                        row["from_agent"],
+                        row["to_agent"],
+                    ) != (envelope.thread_id, envelope.from_agent, envelope.to_agent):
+                        raise ValueError(
+                            f"Conflicting msg_id '{envelope.msg_id}': existing envelope belongs to "
+                            f"({row['thread_id']}, {row['from_agent']} -> {row['to_agent']})"
+                        )
+                    return True
+            return False
+
+        for item in self._memory_log:
+            if item["msg_id"] == envelope.msg_id:
+                if (
+                    item["thread_id"],
+                    item["from_agent"],
+                    item["to_agent"],
+                ) != (envelope.thread_id, envelope.from_agent, envelope.to_agent):
+                    raise ValueError(
+                        f"Conflicting msg_id '{envelope.msg_id}': existing envelope belongs to "
+                        f"({item['thread_id']}, {item['from_agent']} -> {item['to_agent']})"
+                    )
+                if item["accepted"]:
+                    return True
+        return False
+
     async def _reject(self, envelope: A2AMessageEnvelope, reason: str) -> Dict[str, Any]:
-        await self._persist(envelope, accepted=False, rejection_reason=reason)
+        # Never overwrite an already-accepted row's accepted=1 to accepted=0 on rejected retries.
+        if not await self._is_already_accepted(envelope):
+            await self._persist(envelope, accepted=False, rejection_reason=reason)
         esc_payload = self._serialize_escalation(envelope, reason)
         await self._emit(
             "a2a.escalation",
@@ -196,12 +235,17 @@ class A2ABus:
             envelope.to_agent,
             envelope.payload.intent_hash,
         )
+        is_cycle = False
         async with self._get_thread_lock(envelope.thread_id):
             seen = await self._load_thread_cycles(envelope.thread_id)
             if cycle_key in seen:
-                return await self._reject(envelope, "CYCLE_DETECTED")
-            await self._persist(envelope, accepted=True, rejection_reason=None)
-            seen.add(cycle_key)
+                is_cycle = True
+            else:
+                await self._persist(envelope, accepted=True, rejection_reason=None)
+                seen.add(cycle_key)
+
+        if is_cycle:
+            return await self._reject(envelope, "CYCLE_DETECTED")
 
         targets = list(self._subscribers.get(envelope.to_agent, []))
         for wildcard_handler in self._subscribers.get("*", []):

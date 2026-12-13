@@ -323,3 +323,118 @@ async def test_a2a_bus_concurrent_cycle_race_and_memory_only():
     mem_msgs = await bus.list_messages(thread_id="t_race_1", accepted_only=True)
     assert len(mem_msgs) == 2
 
+
+def test_a2a_send_conflicting_msg_id_returns_409_and_preserves_accepted_row(tmp_path, monkeypatch):
+    import main as daemon_main
+
+    test_db = LocalDatabase(str(tmp_path / "a2a_conflict.db"))
+    temp_bus = A2ABus(database=test_db, bus=EventBus())
+    monkeypatch.setattr(daemon_main, "a2a_bus", temp_bus)
+
+    with TestClient(daemon_main.app) as client:
+        first_res = client.post(
+            "/api/v1/a2a/send",
+            json={
+                "msg_id": "a2a_fixed_1",
+                "thread_id": "thread_conflict_1",
+                "from_agent": "hud-operator",
+                "to_agent": "claude-code",
+                "performative": "DELEGATE",
+                "payload": {"summary": "Initial task", "expected_output": "diff"},
+            },
+        )
+        assert first_res.status_code == 200
+        assert first_res.json()["accepted"] is True
+
+        # Rejected cycle retry reusing the same msg_id must NOT overwrite accepted=True -> False
+        retry_res = client.post(
+            "/api/v1/a2a/send",
+            json={
+                "msg_id": "a2a_fixed_1",
+                "thread_id": "thread_conflict_1",
+                "from_agent": "hud-operator",
+                "to_agent": "claude-code",
+                "performative": "DELEGATE",
+                "payload": {"summary": "Initial task", "expected_output": "diff"},
+                "guardrails": {"hop_count": 2, "max_hops": 4, "remaining_token_budget": 9000},
+            },
+        )
+        assert retry_res.status_code == 200
+        assert retry_res.json()["accepted"] is False
+        assert retry_res.json()["reason"] == "CYCLE_DETECTED"
+
+        stored = test_db.list_a2a_messages(thread_id="thread_conflict_1")
+        assert len(stored) == 1
+        assert stored[0]["msg_id"] == "a2a_fixed_1"
+        assert stored[0]["accepted"] is True
+        assert stored[0]["rejection_reason"] is None
+
+        # Conflicting msg_id with a different thread_id or agent pair returns HTTP 409
+        conflict_res = client.post(
+            "/api/v1/a2a/send",
+            json={
+                "msg_id": "a2a_fixed_1",
+                "thread_id": "thread_conflict_other",
+                "from_agent": "hud-operator",
+                "to_agent": "agy",
+                "performative": "DELEGATE",
+                "payload": {"summary": "Conflicting envelope"},
+            },
+        )
+        assert conflict_res.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_a2a_bus_releases_thread_lock_before_reject_broadcast(tmp_path):
+    import asyncio
+
+    test_db = LocalDatabase(str(tmp_path / "a2a_lock_release.db"))
+    bus = A2ABus(database=test_db, bus=EventBus())
+
+    esc_started = asyncio.Event()
+    release_esc = asyncio.Event()
+    lock_held_during_reject = None
+
+    async def slow_ws(event_type: str, payload: dict):
+        nonlocal lock_held_during_reject
+        if event_type == "a2a.escalation":
+            lock_held_during_reject = bus._get_thread_lock("t_lock_1").locked()
+            esc_started.set()
+            await release_esc.wait()
+
+    bus.bind_broadcast(slow_ws)
+
+    first = A2AMessageEnvelope(
+        msg_id="a2a_lock_first",
+        thread_id="t_lock_1",
+        from_agent="a",
+        to_agent="b",
+        performative=A2APerformative.DELEGATE,
+        payload=A2APayload(summary="Same intent"),
+    )
+    assert (await bus.publish(first))["accepted"] is True
+
+    dup = first.model_copy(update={"msg_id": "a2a_lock_dup"})
+    reject_task = asyncio.create_task(bus.publish(dup))
+    await asyncio.wait_for(esc_started.wait(), timeout=2.0)
+
+    assert lock_held_during_reject is False
+
+    # A different message on the same thread must complete while _reject broadcast is stalled
+    other = A2AMessageEnvelope(
+        msg_id="a2a_lock_other",
+        thread_id="t_lock_1",
+        from_agent="a",
+        to_agent="c",
+        performative=A2APerformative.DELEGATE,
+        payload=A2APayload(summary="Non-cyclic message"),
+    )
+    other_res = await asyncio.wait_for(bus.publish(other), timeout=2.0)
+    assert other_res["accepted"] is True
+
+    release_esc.set()
+    reject_res = await reject_task
+    assert reject_res["accepted"] is False
+    assert reject_res["reason"] == "CYCLE_DETECTED"
+
+

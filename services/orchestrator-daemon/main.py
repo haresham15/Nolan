@@ -1316,7 +1316,10 @@ async def post_agent_capability_heartbeat(req: CapabilityHeartbeatRequest):
 
 @app.post("/api/v1/a2a/send")
 async def send_a2a_message(envelope: A2AMessageEnvelope):
-    return await a2a_bus.publish(envelope)
+    try:
+        return await a2a_bus.publish(envelope)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
 
 
 @app.get("/api/v1/a2a/messages")
