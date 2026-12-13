@@ -379,3 +379,201 @@ def test_windows_uia_backend_safe_fallback_without_uiautomation(monkeypatch):
     res = backend.uia_find_and_invoke("Save", "Notepad", "click")
     assert res["ok"] is False
     assert res["handled"] is False
+
+
+@pytest.mark.asyncio
+async def test_powershell_allowlist_blocks_newline_backtick_and_read_only_mutations():
+    ps_calls = []
+
+    class NoOpBackend:
+        def uia_find_and_invoke(self, target, window, action):
+            return {"ok": False, "handled": False}
+
+        def send_input(self, x, y, action):
+            raise AssertionError("send_input must not run for rejected powershell bridge")
+
+    def fake_ps(cmd):
+        ps_calls.append(cmd)
+        return {"ok": True, "handled": True, "stdout": cmd}
+
+    engine = HybridComputerUseEngine(
+        backend=NoOpBackend(),
+        permission_eng=PermissionEngine(),
+        powershell_runner=fake_ps,
+    )
+
+    rejected_cmds = [
+        ("uia_read", "Get-Date\nStart-Process calc"),
+        ("uia_read", "Get-Date\r\nStop-Process -Name notepad"),
+        ("uia_read", "Get-Date ` Start-Process calc"),
+        ("uia_read", "Get-DateEvil"),
+        ("uia_read", "Set-Clipboard -Value secret"),
+    ]
+    for action_type, cmd in rejected_cmds:
+        res = await engine.execute(
+            ComputerActionRequest(
+                action=action_type,
+                app_bridge="powershell",
+                payload={"command": cmd},
+            )
+        )
+        assert res["ok"] is False, f"Expected rejection for {action_type}: {cmd!r}"
+        assert res["rejected"] is True
+
+    assert ps_calls == []
+
+    # Mutating local clipboard write is allowed when action_type is non-read-only (Tier 1)
+    ok_res = await engine.execute(
+        ComputerActionRequest(
+            action="type_draft",
+            app_bridge="powershell",
+            payload={"command": "Set-Clipboard -Value hello"},
+        )
+    )
+    assert ok_res["ok"] is True
+    assert ok_res["layer"] == "SCRIPTING_BRIDGE"
+    assert ps_calls == ["Set-Clipboard -Value hello"]
+
+
+@pytest.mark.asyncio
+async def test_read_only_actions_cannot_trigger_mutating_bridges_or_send_input():
+    calls = []
+
+    class GuardBackend:
+        def uia_find_and_invoke(self, target, window, action):
+            calls.append("uia")
+            return {"ok": False, "handled": False}
+
+        def send_input(self, x, y, action):
+            calls.append("send_input")
+            return {"ok": True}
+
+    class GuardGit:
+        def revert_working_tree(self):
+            calls.append("git_revert")
+            return {"success": True}
+
+        def get_diff(self, staged_only=False):
+            calls.append("git_diff")
+            return {"success": True, "diff_text": ""}
+
+    class GuardGlazeWm:
+        def tile_deep_engineering_split(self):
+            calls.append("glazewm_tile")
+            return {"success": True}
+
+    class GuardDia:
+        rpc = AsyncMock(return_value={"ok": True})
+
+    engine = HybridComputerUseEngine(
+        backend=GuardBackend(),
+        permission_eng=PermissionEngine(),
+        git_bridge=GuardGit(),
+        glazewm_bridge=GuardGlazeWm(),
+        dia_hub=GuardDia(),
+    )
+
+    # 1. uia_read smuggled with git revert payload
+    r_git = await engine.execute(
+        ComputerActionRequest(
+            action="uia_read",
+            app_bridge="git_engine",
+            payload={"op": "revert"},
+        )
+    )
+    assert r_git["ok"] is False
+    assert r_git["rejected"] is True
+
+    # 2. uia_read smuggled with Dia CLICK_ELEMENT RPC override
+    r_dia = await engine.execute(
+        ComputerActionRequest(
+            action="uia_read",
+            app_bridge="dia_bridge",
+            payload={"rpc_action": "CLICK_ELEMENT", "params": {"nolanId": "danger"}},
+        )
+    )
+    assert r_dia["ok"] is False
+    assert r_dia["rejected"] is True
+    GuardDia.rpc.assert_not_awaited()
+
+    # 3. uia_read with mutating GlazeWM bridge
+    r_glaze = await engine.execute(
+        ComputerActionRequest(
+            action="uia_read",
+            app_bridge="glazewm",
+        )
+    )
+    assert r_glaze["ok"] is False
+    assert r_glaze["rejected"] is True
+
+    # 4. uia_read missing UIA with coordinates must never invoke send_input
+    r_uia_coords = await engine.execute(
+        ComputerActionRequest(
+            action="uia_read",
+            target_label="MissingButton",
+            coordinates={"x": 50, "y": 50},
+        )
+    )
+    assert r_uia_coords["ok"] is False
+    assert r_uia_coords["rejected"] is True
+
+    # 5. WindowsUiaBackend.send_input refuses read-only action types directly
+    real_backend = WindowsUiaBackend()
+    for ro in ("screenshot", "uia_read", "focus_inspect"):
+        ro_res = real_backend.send_input(50, 50, ro)
+        assert ro_res["ok"] is False
+
+    assert "git_revert" not in calls
+    assert "glazewm_tile" not in calls
+    assert "send_input" not in calls
+
+
+@pytest.mark.asyncio
+async def test_screenshot_action_returns_ok_with_image_and_never_calls_send_input():
+    calls = []
+
+    class NoUiaBackend:
+        def uia_find_and_invoke(self, target, window, action):
+            calls.append("uia")
+            return {"ok": False, "handled": False}
+
+        def send_input(self, x, y, action):
+            calls.append("send_input")
+            return {"ok": True}
+
+    class FakeCapture:
+        def capture_active_window(self):
+            calls.append("capture")
+            img = Image.new("RGB", (320, 240), color=(30, 41, 59))
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            return {
+                "success": True,
+                "image_b64": base64.b64encode(buf.getvalue()).decode("ascii"),
+            }
+
+    engine = HybridComputerUseEngine(
+        backend=NoUiaBackend(),
+        permission_eng=PermissionEngine(),
+        capture_bridge=FakeCapture(),
+    )
+
+    res = await engine.execute(
+        ComputerActionRequest(
+            action="screenshot",
+            window_title="Antigravity",
+            coordinates={"x": 100, "y": 100},
+        )
+    )
+    assert res["ok"] is True
+    assert res["layer"] == "VISION_SOM"
+    assert res["image_b64"]
+    assert res["raw_image_b64"]
+    assert len(res["som"]["marks"]) == 12
+    assert "send_input" not in calls
+
+    raw = base64.b64decode(res["image_b64"])
+    img = Image.open(io.BytesIO(raw))
+    assert img.format == "PNG"
+    assert img.size == (320, 240)
+

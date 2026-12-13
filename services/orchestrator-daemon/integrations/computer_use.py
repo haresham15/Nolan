@@ -13,6 +13,7 @@ to OS input injection.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import ctypes
 import inspect
@@ -36,21 +37,17 @@ from security.permission_engine import permission_engine
 
 IS_WINDOWS = sys.platform == "win32"
 
-_SAFE_PS_PREFIXES = (
-    "get-process",
-    "get-childitem",
-    "get-location",
-    "get-clipboard",
-    "set-clipboard",
-    "get-date",
-    "get-content",
-    "select-string",
-    "test-path",
-    "get-service",
-    "get-nettcpconnection",
+_READ_ONLY_ACTIONS = frozenset({"screenshot", "uia_read", "focus_inspect"})
+_SAFE_PS_READ_RE = re.compile(
+    r"^(get-process|get-childitem|get-location|get-clipboard|get-date|get-content|select-string|test-path|get-service|get-nettcpconnection)(?:\s|$)",
+    re.IGNORECASE,
+)
+_SAFE_PS_WRITE_RE = re.compile(
+    r"^(set-clipboard)(?:\s|$)",
+    re.IGNORECASE,
 )
 _UNSAFE_PS_RE = re.compile(
-    r"(remove-item|clear-item|format-|invoke-expression|\biex\b|\breg\b|stop-process|[;|&>`$])",
+    r"(remove-item|clear-item|new-item|set-item|rename-item|format-|invoke-expression|invoke-command|start-process|\biex\b|\bicm\b|\breg\b|stop-process|restart-computer|stop-computer|[;|&><`$\r\n\x00])",
     re.IGNORECASE,
 )
 
@@ -109,18 +106,31 @@ def _coerce_action_request(
     raise TypeError(f"Unsupported action type: {type(action)!r}")
 
 
-async def _call_maybe_async(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
-    """Invoke a sync or async callable, forwarding only kwargs accepted by its signature."""
+def _filter_kwargs(fn: Callable[..., Any], kwargs: Dict[str, Any]) -> Dict[str, Any]:
     try:
         sig = inspect.signature(fn)
         params = sig.parameters
         accepts_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
-        filtered_kwargs = (
-            kwargs if accepts_var_kw else {k: v for k, v in kwargs.items() if k in params}
-        )
+        return kwargs if accepts_var_kw else {k: v for k, v in kwargs.items() if k in params}
     except (TypeError, ValueError):
-        filtered_kwargs = {}
+        return {}
+
+
+async def _call_maybe_async(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    """Invoke a sync or async callable, forwarding only kwargs accepted by its signature."""
+    filtered_kwargs = _filter_kwargs(fn, kwargs)
     res = fn(*args, **filtered_kwargs)
+    if inspect.isawaitable(res):
+        return await res
+    return res
+
+
+async def _call_offloaded(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    """Offload synchronous callables to a worker thread so the event loop is never blocked."""
+    filtered_kwargs = _filter_kwargs(fn, kwargs)
+    if inspect.iscoroutinefunction(fn):
+        return await fn(*args, **filtered_kwargs)
+    res = await asyncio.to_thread(fn, *args, **filtered_kwargs)
     if inspect.isawaitable(res):
         return await res
     return res
@@ -160,7 +170,7 @@ class WindowsUiaBackend:
             root = auto.GetRootControl()
             if window:
                 win_ctrl = auto.WindowControl(searchDepth=2, SubName=window)
-                if win_ctrl.Exists(0.15, 0.02):
+                if win_ctrl.Exists(0.03, 0.01):
                     root = win_ctrl
 
             action_norm = (action or "").strip().lower()
@@ -175,11 +185,18 @@ class WindowsUiaBackend:
                     "latency_ms": round((time.perf_counter() - started) * 1000, 2),
                 }
 
+            if action_norm == "screenshot":
+                return {
+                    "ok": False,
+                    "handled": False,
+                    "reason": "screenshot delegates to Layer 3 capture.",
+                }
+
             if not target:
                 return {"ok": False, "handled": False, "reason": "No target_label for UIA lookup."}
 
             ctrl = root.Control(searchDepth=8, SubName=target)
-            if not ctrl.Exists(0.15, 0.02):
+            if not ctrl.Exists(0.03, 0.01):
                 return {
                     "ok": False,
                     "handled": False,
@@ -228,6 +245,10 @@ class WindowsUiaBackend:
         text: Optional[str] = None,
         payload: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
+        action_norm = (action or "click").strip().lower()
+        if action_norm in _READ_ONLY_ACTIONS:
+            return {"ok": False, "error": f"Read-only action '{action_norm}' cannot invoke SendInput."}
+
         if not IS_WINDOWS or not hasattr(ctypes, "windll"):
             return {"ok": False, "error": "Win32 SendInput is unavailable on this host."}
 
@@ -508,6 +529,10 @@ class HybridComputerUseEngine:
             payload.setdefault("coordinates", req.coordinates)
         return payload
 
+    @staticmethod
+    def _is_read_only(req: ComputerActionRequest) -> bool:
+        return (req.action_type or "").strip().lower() in _READ_ONLY_ACTIONS
+
     async def _try_scripting_bridge(self, req: ComputerActionRequest) -> Dict[str, Any]:
         """Layer 2: Execute deterministic app/OS scripting bridge without cursor injection."""
         if self.is_aborted():
@@ -550,27 +575,42 @@ class HybridComputerUseEngine:
         }
 
     async def _bridge_glazewm(self, req: ComputerActionRequest, payload: Dict[str, Any]) -> Dict[str, Any]:
+        if self._is_read_only(req):
+            return {
+                "ok": False,
+                "handled": False,
+                "rejected": True,
+                "reason": "Read-only action cannot invoke mutating GlazeWM bridge.",
+            }
         op = str(payload.get("op") or payload.get("command") or req.action_type).strip().lower()
         if op in {"reset", "reset_layout"} and hasattr(self._glazewm, "reset_layout"):
-            out = await _call_maybe_async(self._glazewm.reset_layout)
+            out = await _call_offloaded(self._glazewm.reset_layout)
             return {"ok": bool(out.get("success", True)), "handled": True, "data": out}
         if hasattr(self._glazewm, "tile_deep_engineering_split"):
-            out = await _call_maybe_async(self._glazewm.tile_deep_engineering_split)
+            out = await _call_offloaded(self._glazewm.tile_deep_engineering_split)
             return {"ok": bool(out.get("success", True)), "handled": True, "data": out}
         return {"ok": False, "handled": False}
 
     async def _bridge_git(self, req: ComputerActionRequest, payload: Dict[str, Any]) -> Dict[str, Any]:
         op = str(payload.get("op") or req.action_type).strip().lower()
+        read_ops = {"diff", "get_diff", "commits", "log", "get_recent_commits", "uia_read", "focus_inspect", "screenshot"}
+        if self._is_read_only(req) and op not in read_ops:
+            return {
+                "ok": False,
+                "handled": False,
+                "rejected": True,
+                "reason": f"Read-only action cannot invoke mutating git operation '{op}'.",
+            }
         if op in {"commits", "log", "get_recent_commits"} and hasattr(self._git_engine, "get_recent_commits"):
             limit = int(payload.get("limit", 5))
-            commits = await _call_maybe_async(self._git_engine.get_recent_commits, limit=limit)
+            commits = await _call_offloaded(self._git_engine.get_recent_commits, limit=limit)
             return {"ok": True, "handled": True, "commits": commits}
         if op in {"revert", "revert_working_tree"} and hasattr(self._git_engine, "revert_working_tree"):
-            out = await _call_maybe_async(self._git_engine.revert_working_tree)
+            out = await _call_offloaded(self._git_engine.revert_working_tree)
             return {"ok": bool(out.get("success", True)), "handled": True, "data": out}
-        if hasattr(self._git_engine, "get_diff"):
+        if op in {"diff", "get_diff", "uia_read", "focus_inspect", "screenshot"} and hasattr(self._git_engine, "get_diff"):
             staged = bool(payload.get("staged_only", False))
-            out = await _call_maybe_async(self._git_engine.get_diff, staged_only=staged)
+            out = await _call_offloaded(self._git_engine.get_diff, staged_only=staged)
             return {"ok": bool(out.get("success", True)), "handled": True, "data": out}
         return {"ok": False, "handled": False}
 
@@ -588,9 +628,48 @@ class HybridComputerUseEngine:
         rpc_action = payload.get("rpc_action")
         rpc_params = dict(payload.get("params") or {})
         action_norm = (req.action_type or "").strip().lower()
+        is_read_only = self._is_read_only(req)
 
-        if not rpc_action:
-            if action_norm in {"uia_read", "screenshot", "focus_inspect"}:
+        if rpc_action:
+            rpc_norm = str(rpc_action).strip().upper()
+            if is_read_only and rpc_norm not in {"INSPECT_ACTIVE_TAB", "GET_TAB_META"}:
+                return {
+                    "ok": False,
+                    "handled": False,
+                    "rejected": True,
+                    "reason": f"Read-only action cannot invoke Dia RPC '{rpc_norm}'.",
+                }
+            # Re-classify explicit non-read RPC overrides via permission_engine
+            if not is_read_only:
+                mapped_action = {
+                    "INSPECT_ACTIVE_TAB": "uia_read",
+                    "GET_TAB_META": "focus_inspect",
+                    "CLICK_ELEMENT": "click",
+                    "HIGHLIGHT_ELEMENTS": "focus_inspect",
+                }.get(rpc_norm, rpc_norm)
+                recheck = self._permission_engine.classify_computer_action(
+                    action_type=mapped_action,
+                    target_label=req.target_label,
+                    window_title=req.window_title,
+                    payload=payload,
+                )
+                if recheck.get("hard_blocked") or recheck["tier"] == PermissionTier.TIER_3_CRITICAL:
+                    return {
+                        "ok": False,
+                        "handled": False,
+                        "rejected": True,
+                        "hard_blocked": True,
+                        "reason": recheck.get("reason", "Tier-3 hard block."),
+                    }
+                if recheck["tier"] == PermissionTier.TIER_2_AMBER:
+                    return {
+                        "ok": False,
+                        "handled": False,
+                        "rejected": True,
+                        "reason": recheck.get("reason", "Dia RPC requires Tier-2 approval."),
+                    }
+        else:
+            if is_read_only:
                 rpc_action = "INSPECT_ACTIVE_TAB"
                 rpc_params.setdefault("includeScreenshot", action_norm == "screenshot")
             elif action_norm in {"click", "double_click"}:
@@ -606,8 +685,24 @@ class HybridComputerUseEngine:
         return {"ok": True, "handled": True, "data": out}
 
     async def _bridge_resolve(self, req: ComputerActionRequest, payload: Dict[str, Any]) -> Dict[str, Any]:
+        if self._is_read_only(req) and payload.get("op"):
+            op_norm = str(payload["op"]).strip().lower()
+            if op_norm not in {"status", "inspect", "get_project", "uia_read", "focus_inspect"}:
+                return {
+                    "ok": False,
+                    "handled": False,
+                    "rejected": True,
+                    "reason": f"Read-only action cannot invoke Resolve operation '{op_norm}'.",
+                }
         if self._resolve_runner is not None:
-            out = await _call_maybe_async(self._resolve_runner, req)
+            if self._is_read_only(req) and not payload.get("op"):
+                return {
+                    "ok": False,
+                    "handled": False,
+                    "rejected": True,
+                    "reason": "Read-only action cannot invoke custom Resolve mutating runner.",
+                }
+            out = await _call_offloaded(self._resolve_runner, req)
             if isinstance(out, dict) and out.get("handled", out.get("ok", False)):
                 return {"ok": bool(out.get("ok", True)), "handled": True, "data": out}
             return {"ok": False, "handled": False}
@@ -615,36 +710,59 @@ class HybridComputerUseEngine:
         if not IS_WINDOWS:
             return {"ok": False, "handled": False, "reason": "DaVinci Resolve scripting requires Windows host."}
 
-        try:
-            import DaVinciResolveScript as dvr  # type: ignore[import-not-found]
-        except Exception:
-            return {"ok": False, "handled": False, "reason": "DaVinciResolveScript module unavailable."}
+        def _inspect_resolve() -> Dict[str, Any]:
+            try:
+                import DaVinciResolveScript as dvr  # type: ignore[import-not-found]
+            except Exception:
+                return {"ok": False, "handled": False, "reason": "DaVinciResolveScript module unavailable."}
+            resolve = dvr.scriptapp("Resolve")
+            if resolve is None:
+                return {"ok": False, "handled": False, "reason": "DaVinci Resolve instance not running."}
+            pm = resolve.GetProjectManager()
+            proj = pm.GetCurrentProject() if pm else None
+            return {
+                "ok": True,
+                "handled": True,
+                "project": proj.GetName() if proj else None,
+            }
 
-        resolve = dvr.scriptapp("Resolve")
-        if resolve is None:
-            return {"ok": False, "handled": False, "reason": "DaVinci Resolve instance not running."}
-        pm = resolve.GetProjectManager()
-        proj = pm.GetCurrentProject() if pm else None
-        return {
-            "ok": True,
-            "handled": True,
-            "project": proj.GetName() if proj else None,
-        }
+        return await asyncio.to_thread(_inspect_resolve)
 
     async def _bridge_powershell(self, req: ComputerActionRequest, payload: Dict[str, Any]) -> Dict[str, Any]:
-        cmd = str(payload.get("command") or req.target_label or "").strip()
+        raw_cmd = str(payload.get("command") or req.target_label or "")
+        cmd = raw_cmd.strip()
         if not cmd:
             return {"ok": False, "handled": False, "reason": "No PowerShell command provided."}
-        cmd_lower = cmd.lower()
-        if _UNSAFE_PS_RE.search(cmd) or not any(cmd_lower.startswith(p) for p in _SAFE_PS_PREFIXES):
+
+        if any(ch in raw_cmd for ch in ("\r", "\n", "`", "\x00")) or _UNSAFE_PS_RE.search(raw_cmd):
             return {
                 "ok": False,
                 "handled": False,
-                "reason": "PowerShell command rejected by Layer-2 safe read allowlist.",
+                "rejected": True,
+                "reason": "PowerShell command rejected by Layer-2 injection/operator guard.",
+            }
+
+        is_read_only = self._is_read_only(req)
+        is_allowed_read = bool(_SAFE_PS_READ_RE.match(cmd))
+        is_allowed_write = bool(_SAFE_PS_WRITE_RE.match(cmd))
+
+        if is_read_only and not is_allowed_read:
+            return {
+                "ok": False,
+                "handled": False,
+                "rejected": True,
+                "reason": "Read-only action only permits allowlisted PowerShell read cmdlets.",
+            }
+        if not is_read_only and not (is_allowed_read or is_allowed_write):
+            return {
+                "ok": False,
+                "handled": False,
+                "rejected": True,
+                "reason": "PowerShell command rejected by Layer-2 safe allowlist.",
             }
 
         if self._powershell_runner is not None:
-            out = await _call_maybe_async(self._powershell_runner, cmd)
+            out = await _call_offloaded(self._powershell_runner, cmd)
             if isinstance(out, dict) and out.get("handled", out.get("ok", False)):
                 return {"ok": bool(out.get("ok", True)), "handled": True, "data": out}
             return {"ok": False, "handled": False}
@@ -653,7 +771,8 @@ class HybridComputerUseEngine:
             return {"ok": False, "handled": False, "reason": "PowerShell bridge requires Windows host."}
 
         try:
-            proc = subprocess.run(
+            proc = await asyncio.to_thread(
+                subprocess.run,
                 ["powershell", "-NoProfile", "-Command", cmd],
                 capture_output=True,
                 text=True,
@@ -678,7 +797,7 @@ class HybridComputerUseEngine:
             return {"ok": False, "handled": False, "reason": "Backend has no UIA handler."}
 
         started = time.perf_counter()
-        res = await _call_maybe_async(
+        res = await _call_offloaded(
             uia_fn,
             req.target_label,
             req.window_title,
@@ -738,7 +857,7 @@ class HybridComputerUseEngine:
                     return int(mark["x"]), int(mark["y"])
 
         if hasattr(backend, "resolve_vision_target"):
-            resolved = await _call_maybe_async(backend.resolve_vision_target, req, som)
+            resolved = await _call_offloaded(backend.resolve_vision_target, req, som)
             if isinstance(resolved, dict) and "x" in resolved and "y" in resolved:
                 return int(resolved["x"]), int(resolved["y"])
             if isinstance(resolved, tuple) and len(resolved) == 2:
@@ -759,7 +878,7 @@ class HybridComputerUseEngine:
             return self._aborted_result(req, stage="pre_layer3_capture")
 
         started = time.perf_counter()
-        raw_b64 = self._capture_base64_png(backend)
+        raw_b64 = await asyncio.to_thread(self._capture_base64_png, backend)
 
         if self.is_aborted():
             return self._aborted_result(req, stage="post_layer3_capture")
@@ -768,6 +887,30 @@ class HybridComputerUseEngine:
             image_b64=raw_b64,
             region=req.region,
         )
+
+        action_norm = (req.action_type or "").strip().lower()
+        # Never inject OS input for read-only actions
+        if action_norm in _READ_ONLY_ACTIONS:
+            if action_norm in {"screenshot", "focus_inspect"}:
+                return {
+                    "ok": True,
+                    "layer": "VISION_SOM",
+                    "action_id": req.action_id,
+                    "image_b64": som["image_b64"],
+                    "raw_image_b64": raw_b64,
+                    "som": som,
+                    "som_marks_count": len(som["marks"]),
+                    "latency_ms": round((time.perf_counter() - started) * 1000, 2),
+                }
+            return {
+                "ok": False,
+                "rejected": True,
+                "layer": "VISION_SOM",
+                "action_id": req.action_id,
+                "som": som,
+                "som_marks_count": len(som["marks"]),
+                "reason": f"Read-only action '{action_norm}' cannot fall back to SendInput.",
+            }
 
         target_xy = await self._resolve_som_coordinates(req, som, backend)
         if target_xy is None:
@@ -790,7 +933,7 @@ class HybridComputerUseEngine:
         if send_fn is None:
             return {"ok": False, "layer": "VISION_SOM", "error": "Backend has no send_input handler."}
 
-        send_res = await _call_maybe_async(
+        send_res = await _call_offloaded(
             send_fn,
             x,
             y,
@@ -877,6 +1020,15 @@ class HybridComputerUseEngine:
             l2_res = await self._try_scripting_bridge(req)
             if l2_res.get("aborted"):
                 return l2_res
+            if l2_res.get("rejected"):
+                return {
+                    "ok": False,
+                    "rejected": True,
+                    "tier": int(tier),
+                    "action_id": req.action_id,
+                    "reason": l2_res.get("reason", "Layer-2 bridge rejected action."),
+                    **({"hard_blocked": True} if l2_res.get("hard_blocked") else {}),
+                }
             if l2_res.get("handled"):
                 l2_res["tier"] = int(tier)
                 return l2_res
