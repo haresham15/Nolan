@@ -439,6 +439,7 @@ class HybridComputerUseEngine:
         self._pip_task: Optional[asyncio.Task[Any]] = None
         self._pip_interval_sec: float = 0.5
         self._pending_status_tasks: set[asyncio.Task[Any]] = set()
+        self._cancelling_pip_tasks: set[asyncio.Task[Any]] = set()
 
         if register_abort_hook and hasattr(self._permission_engine, "register_abort_hook"):
             self._permission_engine.register_abort_hook(self.abort)
@@ -507,13 +508,15 @@ class HybridComputerUseEngine:
 
     def _cancel_pip_task_sync(self) -> None:
         task = self._pip_task
+        self._pip_task = None
         if task is None or task.done():
-            self._pip_task = None
             return
+        self._cancelling_pip_tasks.add(task)
+        task.add_done_callback(self._cancelling_pip_tasks.discard)
         try:
             task_loop = task.get_loop()
             if task_loop.is_closed():
-                self._pip_task = None
+                self._cancelling_pip_tasks.discard(task)
                 return
             try:
                 running_loop = asyncio.get_running_loop()
@@ -524,14 +527,27 @@ class HybridComputerUseEngine:
             else:
                 task_loop.call_soon_threadsafe(task.cancel)
         except Exception:
-            self._pip_task = None
+            self._cancelling_pip_tasks.discard(task)
+
+    def _ensure_pip_task_on_loop(self, loop: asyncio.AbstractEventLoop) -> None:
+        if not self._ghost_session.active or self.is_aborted():
+            return
+        existing = self._pip_task
+        if existing is not None and not existing.done():
+            try:
+                if existing.get_loop() is loop:
+                    return
+                if not existing.get_loop().is_closed():
+                    self._cancelling_pip_tasks.add(existing)
+                    existing.add_done_callback(self._cancelling_pip_tasks.discard)
+                    existing.get_loop().call_soon_threadsafe(existing.cancel)
+            except Exception:
+                pass
+        self._pip_task = loop.create_task(self._pip_stream_loop())
 
     async def start_pip_stream(self) -> None:
         """Ensure the 2 fps PiP background stream loop is running on the active event loop."""
-        if not self._ghost_session.active or self.is_aborted():
-            return
-        if self._pip_task is None or self._pip_task.done():
-            self._pip_task = asyncio.create_task(self._pip_stream_loop())
+        self._ensure_pip_task_on_loop(asyncio.get_running_loop())
 
     async def stop_pip_stream(self) -> None:
         """Cancel the 2 fps PiP stream loop and flush any same-loop status emissions."""
@@ -542,13 +558,20 @@ class HybridComputerUseEngine:
         except RuntimeError:
             running_loop = None
 
-        if task is not None and not task.done() and running_loop is not None:
-            if task.get_loop() is running_loop:
-                task.cancel()
+        tasks_to_drain: List[asyncio.Task[Any]] = []
+        if task is not None and not task.done():
+            tasks_to_drain.append(task)
+        tasks_to_drain.extend(list(self._cancelling_pip_tasks))
+
+        for t in tasks_to_drain:
+            if t.done() or running_loop is None:
+                continue
+            if t.get_loop() is running_loop:
+                t.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await task
-            elif not task.get_loop().is_closed():
-                task.get_loop().call_soon_threadsafe(task.cancel)
+                    await t
+            elif not t.get_loop().is_closed():
+                t.get_loop().call_soon_threadsafe(t.cancel)
 
         if running_loop is not None and self._pending_status_tasks:
             for pending in list(self._pending_status_tasks):
@@ -636,6 +659,13 @@ class HybridComputerUseEngine:
             if self._ghost_session.paused_by_user and not perm_aborted:
                 self._abort_event.clear()
 
+            if perm_aborted or self._abort_event.is_set():
+                self._ghost_session.active = False
+                self._ghost_session.perimeter_active = False
+                status = self._ghost_session.to_status_dict()
+                status["aborted"] = True
+                return status
+
             mode, target_desktop = self._resolve_ghost_mode(preferred_mode, probe_override)
             self._ghost_session.active = True
             self._ghost_session.mode = mode
@@ -653,8 +683,8 @@ class HybridComputerUseEngine:
                 loop = asyncio.get_running_loop()
             except RuntimeError:
                 loop = None
-            if loop is not None and not status["aborted"] and (self._pip_task is None or self._pip_task.done()):
-                self._pip_task = loop.create_task(self._pip_stream_loop())
+            if loop is not None:
+                self._ensure_pip_task_on_loop(loop)
 
         return status
 

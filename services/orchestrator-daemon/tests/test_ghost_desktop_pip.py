@@ -6,8 +6,9 @@ import base64
 import io
 import sys
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -104,10 +105,10 @@ def test_ghost_desktop_fallback_when_virtual_desktop_unavailable():
             probe_override=None,
         )
     assert safe_session["active"] is True
-    assert safe_session["mode"] in ("virtual_desktop", "foreground_guarded")
+    assert safe_session["mode"] == "foreground_guarded"
 
 
-def test_ghost_desktop_virtual_desktop_when_available():
+def test_ghost_desktop_virtual_desktop_and_rdp_loopback_when_available():
     session = computer_use.start_ghost_session(
         preferred_mode="virtual_desktop",
         probe_override=True,
@@ -117,6 +118,15 @@ def test_ghost_desktop_virtual_desktop_when_available():
     assert session["target_desktop"] == 2
     assert session["desktop_index"] == 2
     assert session["perimeter_active"] is True
+
+    rdp_session = computer_use.start_ghost_session(
+        preferred_mode="rdp_loopback",
+        probe_override=True,
+    )
+    assert rdp_session["active"] is True
+    assert rdp_session["mode"] == "rdp_loopback"
+    assert rdp_session["target_desktop"] == 2
+    assert rdp_session["perimeter_active"] is True
 
 
 @pytest.mark.asyncio
@@ -326,3 +336,141 @@ def test_ghost_endpoint_and_hud_websocket_broadcasts():
                 stop_res = client.post("/api/v1/computer_use/ghost", json={"action": "stop"})
                 assert stop_res.status_code == 200
                 assert stop_res.json()["active"] is False
+
+
+def test_global_abort_blocks_ghost_session_and_resets_state():
+    with TestClient(app) as client:
+        start_res = client.post(
+            "/api/v1/computer_use/ghost",
+            json={"action": "start", "preferred_mode": "virtual_desktop", "probe_override": True},
+        )
+        assert start_res.status_code == 200
+        assert start_res.json()["active"] is True
+
+        with patch("main.dag_executor.abort_all", new=AsyncMock(return_value={"cancelled_dags": 0, "cancelled_tasks": 0})):
+            abort_res = client.post("/api/v1/abort")
+        assert abort_res.status_code == 200
+        assert abort_res.json()["status"] == "ABORTED"
+
+        st = client.get("/api/v1/computer_use/status").json()
+        assert st["active"] is False
+        assert st["perimeter_active"] is False
+        assert st["aborted"] is True
+
+        # Starting a Ghost session while global abort is active must remain inactive
+        blocked_ghost = client.post(
+            "/api/v1/computer_use/ghost",
+            json={"action": "start", "preferred_mode": "virtual_desktop", "probe_override": True},
+        )
+        assert blocked_ghost.status_code == 200
+        bg_data = blocked_ghost.json()
+        assert bg_data["success"] is False
+        assert bg_data["active"] is False
+        assert bg_data["perimeter_active"] is False
+        assert bg_data["aborted"] is True
+
+        direct = computer_use.start_ghost_session(preferred_mode="virtual_desktop", probe_override=True)
+        assert direct["active"] is False
+        assert direct["perimeter_active"] is False
+        assert direct["aborted"] is True
+
+
+def test_execute_remains_blocked_after_takeover_and_stream_endpoint(tmp_path):
+    png_buf = io.BytesIO()
+    Image.new("RGB", (320, 180), color=(15, 23, 42)).save(png_buf, format="PNG")
+    valid_b64 = base64.b64encode(png_buf.getvalue()).decode("ascii")
+
+    with TestClient(app) as client:
+        with patch.object(
+            computer_use._screen_capture,
+            "capture_pip_frame",
+            return_value={
+                "success": True,
+                "image_b64": valid_b64,
+                "mime_type": "image/png",
+                "window_title": "Stream Snapshot",
+            },
+        ):
+            stream_start = client.post(
+                "/api/v1/computer_use/stream",
+                json={"action": "start", "preferred_mode": "rdp_loopback", "probe_override": True},
+            )
+            assert stream_start.status_code == 200
+            assert stream_start.json()["active"] is True
+            assert stream_start.json()["mode"] == "rdp_loopback"
+
+            stream_get = client.get("/api/v1/computer_use/stream")
+            assert stream_get.status_code == 200
+            sg_data = stream_get.json()
+            assert sg_data["success"] is True
+            assert sg_data["active"] is True
+            assert sg_data["image_b64"] == valid_b64
+
+        takeover_res = client.post("/api/v1/computer_use/takeover")
+        assert takeover_res.status_code == 200
+        assert takeover_res.json()["active"] is False
+
+        exec_res = client.post(
+            "/api/v1/computer_use/execute",
+            json={"action": "screenshot", "window_title": "VS Code"},
+        )
+        assert exec_res.status_code == 200
+        exec_data = exec_res.json()
+        assert exec_data["ok"] is False
+        assert exec_data["aborted"] is True
+
+
+@pytest.mark.asyncio
+async def test_rapid_takeover_restart_and_concurrent_execute_refcount(tmp_path):
+    bridge = ScreenCaptureBridge(output_dir=tmp_path)
+    png_buf = io.BytesIO()
+    Image.new("RGB", (320, 180), color=(30, 41, 59)).save(png_buf, format="PNG")
+    valid_b64 = base64.b64encode(png_buf.getvalue()).decode("ascii")
+
+    events = []
+
+    async def mock_broadcast(event_type, payload):
+        events.append((event_type, payload))
+
+    engine = HybridComputerUseEngine(
+        permission_eng=PermissionEngine(),
+        capture_bridge=bridge,
+        register_abort_hook=False,
+    )
+    engine.bind_broadcast(mock_broadcast)
+
+    with patch.object(
+        bridge,
+        "capture_pip_frame",
+        return_value={"success": True, "image_b64": valid_b64, "mime_type": "image/png", "window_title": "FastRestart"},
+    ):
+        engine.start_ghost_session(preferred_mode="virtual_desktop", probe_override=True)
+        # Immediately take over and restart without yielding the event loop
+        engine.take_over()
+        restarted = engine.start_ghost_session(preferred_mode="virtual_desktop", probe_override=True)
+        assert restarted["active"] is True
+        await asyncio.sleep(0.15)
+        assert any(et == "computer_use.frame" for et, _ in events)
+        await engine.shutdown()
+
+    # Concurrent /api/v1/computer_use/execute calls must keep Ghost session active until the last finishes
+    observed_active_during_exec = []
+
+    async def slow_execute(action, backend=None):
+        observed_active_during_exec.append(computer_use.get_ghost_status()["active"])
+        await asyncio.sleep(0.12)
+        observed_active_during_exec.append(computer_use.get_ghost_status()["active"])
+        return {"ok": True, "layer": "VISION_SOM", "action_id": "cu_conc"}
+
+    with patch.object(computer_use, "execute_action", side_effect=slow_execute):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as ac:
+            r1, r2 = await asyncio.gather(
+                ac.post("/api/v1/computer_use/execute", json={"action": "screenshot", "window_title": "A"}),
+                ac.post("/api/v1/computer_use/execute", json={"action": "screenshot", "window_title": "B"}),
+            )
+            assert r1.status_code == 200 and r1.json()["ok"] is True
+            assert r2.status_code == 200 and r2.json()["ok"] is True
+            assert all(observed_active_during_exec)
+            st_after = await ac.get("/api/v1/computer_use/status")
+            assert st_after.json()["active"] is False

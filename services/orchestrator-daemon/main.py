@@ -137,6 +137,9 @@ active_lighting = LightingState(
 )
 
 _window_push_task: Optional[asyncio.Task] = None
+_computer_use_exec_lock = asyncio.Lock()
+_computer_use_transient_count = 0
+_computer_use_persistent_session = False
 
 
 async def _run_command_internal(
@@ -316,7 +319,9 @@ _wire_subsystems()
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    global _window_push_task
+    global _window_push_task, _computer_use_transient_count, _computer_use_persistent_session
+    _computer_use_transient_count = 0
+    _computer_use_persistent_session = False
     # Inject Antigravity IDE activity hooks into ~/.gemini/config/hooks.json
     try:
         from adapters import inject_antigravity_hooks
@@ -334,6 +339,8 @@ async def lifespan(_app: FastAPI):
     finally:
         if _window_push_task and not _window_push_task.done():
             _window_push_task.cancel()
+        _computer_use_transient_count = 0
+        _computer_use_persistent_session = False
         await computer_use.shutdown()
         await homelab_watchdog.stop()
         await notification_router.stop()
@@ -478,9 +485,12 @@ async def execute_command(req: CommandRequest):
 
 @app.post("/api/v1/abort")
 async def emergency_abort_agents():
+    global _computer_use_persistent_session
     # Trigger synchronous abort signal first so any OS input injection halts immediately (< 50ms)
     permission_engine.trigger_abort()
-    await computer_use.stop_pip_stream()
+    async with _computer_use_exec_lock:
+        _computer_use_persistent_session = False
+        await computer_use.stop_pip_stream()
     abort_stats = await dag_executor.abort_all()
     payload = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -1066,42 +1076,78 @@ class GhostSessionRequest(BaseModel):
     window_title: Optional[str] = None
 
 
+async def _handle_ghost_stream_control(req: Optional[GhostSessionRequest] = None) -> Dict[str, Any]:
+    global _computer_use_persistent_session
+    body = req or GhostSessionRequest()
+    act = (body.action or "start").strip().lower()
+    async with _computer_use_exec_lock:
+        if act == "stop":
+            _computer_use_persistent_session = False
+            status = computer_use.stop_ghost_session(reason="manual_stop", schedule_status=False)
+            await computer_use.stop_pip_stream()
+            await manager.broadcast("computer_use.status", status)
+            return {"success": True, **status}
+
+        status = computer_use.start_ghost_session(
+            preferred_mode=body.preferred_mode,
+            probe_override=body.probe_override,
+            window_title=body.window_title,
+            schedule_status=False,
+        )
+        if status.get("aborted") or not status.get("active"):
+            _computer_use_persistent_session = False
+            await computer_use.stop_pip_stream()
+            await manager.broadcast("computer_use.status", status)
+            return {"success": False, **status}
+
+        _computer_use_persistent_session = True
+        await computer_use.start_pip_stream()
+        await manager.broadcast("computer_use.status", status)
+        return {"success": True, **status}
+
+
 @app.get("/api/v1/computer_use/status")
 async def get_computer_use_status():
     return {"success": True, **computer_use.get_ghost_status()}
 
 
+@app.get("/api/v1/computer_use/stream")
+async def get_computer_use_stream(max_width: int = 640):
+    status = computer_use.get_ghost_status()
+    frame = await asyncio.to_thread(screen_capture.capture_pip_frame, max_width=max_width)
+    return {
+        "success": True,
+        **status,
+        "frame": frame,
+        "image_b64": frame.get("image_b64"),
+        "mime_type": frame.get("mime_type", "image/png"),
+    }
+
+
+@app.post("/api/v1/computer_use/stream")
+async def control_computer_use_stream(req: Optional[GhostSessionRequest] = None):
+    return await _handle_ghost_stream_control(req)
+
+
 @app.post("/api/v1/computer_use/ghost")
 async def manage_ghost_desktop_session(req: Optional[GhostSessionRequest] = None):
-    body = req or GhostSessionRequest()
-    act = (body.action or "start").strip().lower()
-    if act == "stop":
-        status = computer_use.stop_ghost_session(reason="manual_stop", schedule_status=False)
-        await computer_use.stop_pip_stream()
-        await manager.broadcast("computer_use.status", status)
-        return {"success": True, **status}
-
-    status = computer_use.start_ghost_session(
-        preferred_mode=body.preferred_mode,
-        probe_override=body.probe_override,
-        window_title=body.window_title,
-        schedule_status=False,
-    )
-    await computer_use.start_pip_stream()
-    await manager.broadcast("computer_use.status", status)
-    return {"success": True, **status}
+    return await _handle_ghost_stream_control(req)
 
 
 @app.post("/api/v1/computer_use/takeover")
 async def takeover_computer_use():
-    status = computer_use.take_over(schedule_status=False)
-    await computer_use.stop_pip_stream()
-    await manager.broadcast("computer_use.status", status)
-    return {"success": True, **status}
+    global _computer_use_persistent_session
+    async with _computer_use_exec_lock:
+        _computer_use_persistent_session = False
+        status = computer_use.take_over(schedule_status=False)
+        await computer_use.stop_pip_stream()
+        await manager.broadcast("computer_use.status", status)
+        return {"success": True, **status}
 
 
 @app.post("/api/v1/computer_use/execute")
 async def execute_computer_use_action(req: ComputerActionRequest):
+    global _computer_use_transient_count, _computer_use_persistent_session
     if computer_use.is_aborted():
         return await computer_use.execute_action(req)
 
@@ -1126,18 +1172,31 @@ async def execute_computer_use_action(req: ComputerActionRequest):
                 await manager.broadcast("permission.gate.pending", gate.model_dump(mode="json"))
         return res
 
-    was_active = bool(computer_use.get_ghost_status().get("active"))
     keep_session = bool((req.payload or {}).get("keep_session", False))
-    if not was_active:
-        ghost_status = computer_use.start_ghost_session(
-            preferred_mode=req.preferred_mode or "virtual_desktop",
-            window_title=req.window_title or None,
-            schedule_status=False,
-        )
-        await computer_use.start_pip_stream()
-        await manager.broadcast("computer_use.status", ghost_status)
-    else:
-        ghost_status = computer_use.get_ghost_status()
+    async with _computer_use_exec_lock:
+        if computer_use.is_aborted():
+            return await computer_use.execute_action(req)
+
+        currently_active = bool(computer_use.get_ghost_status().get("active"))
+        if _computer_use_transient_count == 0:
+            _computer_use_persistent_session = currently_active
+        _computer_use_transient_count += 1
+        if keep_session:
+            _computer_use_persistent_session = True
+
+        if not currently_active:
+            ghost_status = computer_use.start_ghost_session(
+                preferred_mode=req.preferred_mode or "virtual_desktop",
+                window_title=req.window_title or None,
+                schedule_status=False,
+            )
+            if ghost_status.get("aborted") or not ghost_status.get("active"):
+                _computer_use_transient_count = max(0, _computer_use_transient_count - 1)
+                return await computer_use.execute_action(req)
+            await computer_use.start_pip_stream()
+            await manager.broadcast("computer_use.status", ghost_status)
+        else:
+            ghost_status = computer_use.get_ghost_status()
 
     res: Dict[str, Any] = {}
     try:
@@ -1146,13 +1205,19 @@ async def execute_computer_use_action(req: ComputerActionRequest):
         res["target_desktop"] = ghost_status["target_desktop"]
         return res
     finally:
-        if (not was_active and not keep_session) or res.get("aborted"):
-            end_status = computer_use.stop_ghost_session(
-                reason="aborted" if res.get("aborted") else "action_complete",
-                schedule_status=False,
+        async with _computer_use_exec_lock:
+            _computer_use_transient_count = max(0, _computer_use_transient_count - 1)
+            should_stop = bool(res.get("aborted")) or (
+                _computer_use_transient_count == 0 and not _computer_use_persistent_session
             )
-            await computer_use.stop_pip_stream()
-            await manager.broadcast("computer_use.status", end_status)
+            if should_stop:
+                _computer_use_persistent_session = False
+                end_status = computer_use.stop_ghost_session(
+                    reason="aborted" if res.get("aborted") else "action_complete",
+                    schedule_status=False,
+                )
+                await computer_use.stop_pip_stream()
+                await manager.broadcast("computer_use.status", end_status)
 
 
 @app.post("/api/v1/glazewm/tile")
