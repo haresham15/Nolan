@@ -102,19 +102,7 @@ export function ContextualActionDrawer() {
       }
     };
     window.addEventListener("keydown", handleKeyDown);
-    const handleTogglePin = () => {
-    const next = toggleContextDrawerPin({
-      manualPin,
-      hasActiveContext,
-      inspectorOpen,
-    });
-    setManualPin(next.manualPin);
-    if (next.inspectorOpen !== inspectorOpen) {
-      setInspectorOpen(next.inspectorOpen);
-    }
-  };
-
-  return () => window.removeEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
   }, [inspectorOpen, hasActiveContext, setInspectorOpen]);
 
   if (!inspectorOpen) return null;
@@ -300,19 +288,7 @@ export function ContextualActionDrawer() {
               const isTier3 = gate.tier >= 3;
               const isBusy = resolvingGateId === gate.gate_id;
 
-              const handleTogglePin = () => {
-    const next = toggleContextDrawerPin({
-      manualPin,
-      hasActiveContext,
-      inspectorOpen,
-    });
-    setManualPin(next.manualPin);
-    if (next.inspectorOpen !== inspectorOpen) {
-      setInspectorOpen(next.inspectorOpen);
-    }
-  };
-
-  return (
+              return (
                 <div
                   key={gate.gate_id}
                   className={`rounded-lg p-3 bg-[#0D1117]/95 border space-y-2 ${
