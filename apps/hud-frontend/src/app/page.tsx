@@ -17,6 +17,7 @@ import { SystemWorkspace } from "@/components/workspaces/SystemWorkspace";
 
 export default function NolanHudDashboard() {
   const activeWorkspace = useNolanHudStore((s) => s.activeWorkspace);
+  const inspectorOpen = useNolanHudStore((s) => s.inspectorOpen);
 
   useEffect(() => {
     useNolanHudStore.getState().initWebSocket();
@@ -59,8 +60,12 @@ export default function NolanHudDashboard() {
 
         <ContextualActionDrawer />
 
-        {/* Persistent Mini-Orb Anchor */}
-        <div className="fixed bottom-12 right-4 z-30">
+        {/* Persistent Mini-Orb Anchor (shifts left of open drawer to avoid overlapping controls) */}
+        <div
+          className={`fixed bottom-12 z-30 transition-[right] duration-200 motion-reduce:transition-none ${
+            inspectorOpen ? "right-[21rem] 2xl:right-[25rem]" : "right-4"
+          }`}
+        >
           <NolanMiniOrb />
         </div>
       </div>
