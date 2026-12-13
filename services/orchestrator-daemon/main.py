@@ -36,6 +36,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
 from contracts.schemas import (
+    A2AMessageEnvelope,
     CommandRequest,
     HookRule,
     LightingState,
@@ -63,7 +64,7 @@ from hydrogen_router import HydrogenRouter
 from hydrogen_router.ast_slicer import ast_slicer
 from integrations import git_engine, glazewm, screen_capture
 from mcp.client_pool import mcp_pool
-from neon import capability_registry, dia_bridge, mcp_hub, native_tools, neon_orchestrator, serialize_manifest, skill_loader
+from neon import a2a_bus, capability_registry, dia_bridge, mcp_hub, native_tools, neon_orchestrator, serialize_manifest, skill_loader
 from protocols.protocol_engine import protocol_engine
 from security import keyring_bridge, permission_engine, scrubber
 from telemetry.hardware import hardware_monitor
@@ -246,6 +247,7 @@ def _wire_subsystems():
     dag_executor.set_callbacks(broadcast=manager.broadcast, on_gate_pending=_on_gate_pending_escalate)
     neon_orchestrator.bind_broadcast(manager.broadcast)
     native_tools.bind_broadcast(manager.broadcast)
+    a2a_bus.bind_broadcast(manager.broadcast)
     call_bridge.bind_handlers(
         broadcast=manager.broadcast,
         run_command=lambda p: _run_command_internal(p, input_mode="VOICE", source="VOICE_CALL"),
@@ -1310,6 +1312,46 @@ async def post_agent_capability_heartbeat(req: CapabilityHeartbeatRequest):
         cost_tier=req.cost_tier,
     )
     return {"success": True, "capability": serialize_manifest(manifest)}
+
+
+@app.post("/api/v1/a2a/send")
+async def send_a2a_message(envelope: A2AMessageEnvelope):
+    return await a2a_bus.publish(envelope)
+
+
+@app.get("/api/v1/a2a/messages")
+async def list_a2a_messages_endpoint(
+    thread_id: Optional[str] = None,
+    limit: int = 50,
+    accepted_only: bool = False,
+):
+    safe_limit = max(1, min(limit, 500))
+    messages = await a2a_bus.list_messages(
+        thread_id=thread_id,
+        limit=safe_limit,
+        accepted_only=accepted_only,
+    )
+    return {"success": True, "messages": messages, "total_count": len(messages)}
+
+
+@app.get("/api/v1/a2a/threads/{thread_id}")
+async def get_a2a_thread_messages(
+    thread_id: str,
+    limit: int = 100,
+    accepted_only: bool = False,
+):
+    safe_limit = max(1, min(limit, 500))
+    messages = await a2a_bus.list_messages(
+        thread_id=thread_id,
+        limit=safe_limit,
+        accepted_only=accepted_only,
+    )
+    return {
+        "success": True,
+        "thread_id": thread_id,
+        "messages": messages,
+        "total_count": len(messages),
+    }
 
 
 @app.get("/api/v1/workspace/tasks/history")
