@@ -31,10 +31,11 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 from PIL import Image, ImageDraw
 from pydantic import BaseModel, Field, model_validator
 
-from contracts.schemas import ComputerUseAction, PermissionTier
+from contracts.schemas import ComputerUseAction, PermissionResolution, PermissionTier
 from integrations.git_engine import git_engine
 from integrations.glazewm import glazewm
 from integrations.screen_capture import screen_capture
+from security.path_sandbox import sandbox
 from security.permission_engine import permission_engine
 
 IS_WINDOWS = sys.platform == "win32"
@@ -52,6 +53,11 @@ _UNSAFE_PS_RE = re.compile(
     r"(remove-item|clear-item|new-item|set-item|rename-item|format-|invoke-expression|invoke-command|start-process|\biex\b|\bicm\b|\breg\b|stop-process|restart-computer|stop-computer|[;|&><`$\r\n\x00])",
     re.IGNORECASE,
 )
+_PS_RESTRICTED_ENV_OR_PATH_RE = re.compile(
+    r"(%(?:windir|systemroot|programfiles(?:\(x86\))?|appdata|localappdata|userprofile)%|\$env:(?:windir|systemroot|appdata|localappdata|userprofile)|(?:c:)?[\\/]+(?:windows|program files(?:\s*\(x86\))?)(?:[\\/]|$)|[\\/]\.ssh(?:[\\/]|$)|[\\/]appdata(?:[\\/]|$)|~[\\/]+(?:appdata|\.ssh))",
+    re.IGNORECASE,
+)
+_WIN_PATH_TOKEN_RE = re.compile(r"['\"]([^'\"]+)['\"]|((?:[A-Za-z]:|~)[\\/][^\s]+)")
 
 
 class ComputerActionRequest(BaseModel):
@@ -440,6 +446,7 @@ class HybridComputerUseEngine:
         self._pip_interval_sec: float = 0.5
         self._pending_status_tasks: set[asyncio.Task[Any]] = set()
         self._cancelling_pip_tasks: set[asyncio.Task[Any]] = set()
+        self._pending_gate_actions: Dict[str, Tuple[ComputerActionRequest, Optional[Any]]] = {}
 
         if register_abort_hook and hasattr(self._permission_engine, "register_abort_hook"):
             self._permission_engine.register_abort_hook(self.abort)
@@ -731,6 +738,7 @@ class HybridComputerUseEngine:
     def abort(self) -> None:
         """Immediately halt pending or in-flight OS input operations and stop Ghost Desktop."""
         self._abort_event.set()
+        self._pending_gate_actions.clear()
         with self._ghost_lock:
             was_active = self._ghost_session.active or self._ghost_session.perimeter_active
             self._ghost_session.active = False
@@ -1067,6 +1075,15 @@ class HybridComputerUseEngine:
         if not cmd:
             return {"ok": False, "handled": False, "reason": "No PowerShell command provided."}
 
+        if _PS_RESTRICTED_ENV_OR_PATH_RE.search(raw_cmd.replace("/", "\\")):
+            return {
+                "ok": False,
+                "handled": False,
+                "rejected": True,
+                "hard_blocked": True,
+                "reason": "PowerShell command rejected: path targets a restricted system or credential directory.",
+            }
+
         if any(ch in raw_cmd for ch in ("\r", "\n", "`", "\x00")) or _UNSAFE_PS_RE.search(raw_cmd):
             return {
                 "ok": False,
@@ -1074,6 +1091,19 @@ class HybridComputerUseEngine:
                 "rejected": True,
                 "reason": "PowerShell command rejected by Layer-2 injection/operator guard.",
             }
+
+        for quoted_tok, bare_tok in _WIN_PATH_TOKEN_RE.findall(raw_cmd):
+            candidate = (quoted_tok or bare_tok or "").strip()
+            if not candidate:
+                continue
+            if not sandbox.is_path_safe(candidate, is_write=False):
+                return {
+                    "ok": False,
+                    "handled": False,
+                    "rejected": True,
+                    "hard_blocked": True,
+                    "reason": f"PowerShell command rejected: '{candidate}' is outside allowed read boundaries.",
+                }
 
         is_read_only = self._is_read_only(req)
         is_allowed_read = bool(_SAFE_PS_READ_RE.match(cmd))
@@ -1337,6 +1367,7 @@ class HybridComputerUseEngine:
                 explanation=classification.get("reason"),
                 triggered_while_away=req.triggered_while_away,
             )
+            self._pending_gate_actions[gate.gate_id] = (req, backend)
             return {
                 "ok": False,
                 "status": "WAITING_APPROVAL",
@@ -1346,6 +1377,14 @@ class HybridComputerUseEngine:
                 "reason": classification.get("reason", "Tier-2 Amber Gate approval required."),
             }
 
+        return await self._execute_after_tier_check(req, active_backend, tier)
+
+    async def _execute_after_tier_check(
+        self,
+        req: ComputerActionRequest,
+        active_backend: Any,
+        tier: PermissionTier,
+    ) -> Dict[str, Any]:
         # Layer 2: Deterministic Scripting Bridge (when app_bridge is specified)
         if req.app_bridge:
             if self.is_aborted():
@@ -1383,6 +1422,29 @@ class HybridComputerUseEngine:
         if not l3_res.get("aborted"):
             l3_res["tier"] = int(tier)
         return l3_res
+
+    async def resume_after_gate(
+        self, gate_id: str, resolution: PermissionResolution
+    ) -> Optional[Dict[str, Any]]:
+        """Execute or reject a paused Tier-2 computer-use action when its permission gate resolves."""
+        entry = self._pending_gate_actions.pop(gate_id, None)
+        if entry is None:
+            return None
+        req, stored_backend = entry
+        if resolution == PermissionResolution.DENIED:
+            return {
+                "ok": False,
+                "denied": True,
+                "gate_id": gate_id,
+                "action_id": req.action_id,
+            }
+        if self.is_aborted():
+            return self._aborted_result(req, stage="resume_after_gate")
+        return await self._execute_after_tier_check(
+            req,
+            stored_backend or self._backend,
+            PermissionTier.TIER_2_AMBER,
+        )
 
     async def execute(
         self,

@@ -231,7 +231,17 @@ async def _resolve_gate_and_resume(
             outcome["neon"] = neon_res
             outcome["voice_response"] = neon_res.get("voice_summary")
         else:
-            outcome["resumed"] = False
+            cu_res = await computer_use.resume_after_gate(gate_id, resolution)
+            if cu_res is not None:
+                outcome["resumed"] = True
+                outcome["computer_use"] = cu_res
+                outcome["voice_response"] = (
+                    f"Computer action executed ({cu_res.get('layer', 'OS')})."
+                    if cu_res.get("ok")
+                    else cu_res.get("reason", f"Computer action {resolution.value.lower()}.")
+                )
+            else:
+                outcome["resumed"] = False
     return outcome
 
 
@@ -1395,7 +1405,9 @@ async def select_workspace_project(payload: Dict[str, Any]):
     if not target_path:
         raise HTTPException(status_code=400, detail="Missing required 'path' field.")
     try:
-        return await asyncio.to_thread(workspace_service.set_active_workspace, target_path)
+        selection = await asyncio.to_thread(workspace_service.set_active_workspace, target_path)
+        git_engine.repo_path = str(workspace_service.root_dir)
+        return selection
     except FileNotFoundError as fnf:
         raise HTTPException(status_code=404, detail=str(fnf))
     except Exception as e:
@@ -1415,6 +1427,8 @@ async def open_project_in_editor(payload: Dict[str, Any]):
 async def get_workspace_tree(subpath: str = "", max_depth: int = 4):
     try:
         return await asyncio.to_thread(workspace_service.get_file_tree, subpath, max_depth)
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
@@ -1484,6 +1498,8 @@ async def list_blackboard_thread_artifacts(thread_id: str):
     try:
         artifacts = await asyncio.to_thread(blackboard_vault.list_thread_artifacts, thread_id)
         return {"success": True, "thread_id": thread_id, "artifacts": artifacts}
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
 
@@ -1500,6 +1516,8 @@ async def write_blackboard_artifact(req: BlackboardArtifactWriteRequest):
             req.metadata,
         )
         return {"success": True, **record}
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
 
@@ -1582,6 +1600,8 @@ async def run_a2a_scout_verify_workflow(req: ScoutVerifyWorkflowRequest):
             target_symbols=req.target_symbols,
             goal=goal,
         )
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
     if result.get("status") == "FAILED" and "not found" in str(result.get("error", "")).lower():
@@ -1777,6 +1797,8 @@ async def pin_gemini_web_chat(payload: Dict[str, Any]):
     raw_url = payload.get("url")
     try:
         pinned = bridge.set_pinned_chat_url(raw_url)
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
     return {"success": True, "single_chat_mode": bridge.single_chat_mode, "pinned_chat_url": pinned}

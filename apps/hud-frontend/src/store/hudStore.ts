@@ -1441,27 +1441,25 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
   },
 
   resolveGate: async (gateId, resolution, passkey) => {
-    try {
-      const res = await fetch(`${API_BASE}/api/v1/permissions/${gateId}/resolve`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          gate_id: gateId,
-          resolution,
-          resolved_by: "UI_CLICK",
-          passkey,
-        }),
-      });
-      if (res.ok) {
-        set((state) => {
-          const remaining = state.pendingGates.filter((g) => g.gate_id !== gateId);
-          syncTaskbarBadge(remaining.length);
-          return { pendingGates: remaining };
-        });
-      }
-    } catch (err) {
-      console.error("Failed to resolve gate:", err);
+    const res = await fetch(`${API_BASE}/api/v1/permissions/${gateId}/resolve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        gate_id: gateId,
+        resolution,
+        resolved_by: "UI_CLICK",
+        passkey,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data?.success === false) {
+      throw new Error(data?.detail || data?.error || `Gate resolution failed (${res.status})`);
     }
+    set((state) => {
+      const remaining = state.pendingGates.filter((g) => g.gate_id !== gateId);
+      syncTaskbarBadge(remaining.length);
+      return { pendingGates: remaining };
+    });
   },
 
   updateLighting: async (data) => {
@@ -2131,7 +2129,10 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
               get().updateDagNode(payload);
             } else if (event_type === "permission.gate.pending") {
               set((state) => {
-                const nextGates = [...state.pendingGates, payload];
+                const alreadyExists = state.pendingGates.some((g) => g.gate_id === payload.gate_id);
+                const nextGates = alreadyExists
+                  ? state.pendingGates
+                  : [...state.pendingGates, payload];
                 syncTaskbarBadge(nextGates.length);
                 return {
                   pendingGates: nextGates,
@@ -2143,10 +2144,20 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
               set((state) => {
                 const nextGates = state.pendingGates.filter((g) => g.gate_id !== payload.gate_id);
                 syncTaskbarBadge(nextGates.length);
+                const nextModal =
+                  state.approvalModalGate?.gate_id === payload.gate_id
+                    ? null
+                    : state.approvalModalGate;
+                const nextCommandState =
+                  nextGates.length > 0
+                    ? "waiting_approval"
+                    : payload.resolution === "DENIED"
+                    ? "idle"
+                    : "executing";
                 return {
                   pendingGates: nextGates,
-                  approvalModalGate: null,
-                  commandState: "executing",
+                  approvalModalGate: nextModal,
+                  commandState: nextCommandState,
                 };
               });
             } else if (event_type === "agent.aborted") {

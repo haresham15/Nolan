@@ -265,6 +265,29 @@ def test_atomic_rollback_when_disk_write_fails_mid_revert(tmp_path, monkeypatch)
     assert len(mgr.list_snapshots("thread_atomic", include_reverted=False)) == 1
 
 
+def test_db_mark_reverted_failure_rolls_back_disk_changes(tmp_path, monkeypatch):
+    f1 = tmp_path / "db_rb.py"
+    f1.write_text("before_db_fail", encoding="utf-8")
+
+    test_db = LocalDatabase(str(tmp_path / "tt_db_fail.db"))
+    mgr = ThreadTimeTravelManager(
+        database=test_db,
+        perms=PermissionEngine(),
+        path_sandbox=_tmp_sandbox(tmp_path),
+    )
+    mgr.capture_file_snapshots("thread_db_fail", [str(f1)])
+    f1.write_text("after_edit", encoding="utf-8")
+
+    def failing_mark(thread_id: str, snapshot_id: str = None) -> bool:
+        raise RuntimeError("Simulated SQLite disk full")
+
+    monkeypatch.setattr(test_db, "mark_thread_reverted", failing_mark)
+    res = mgr.revert_thread("thread_db_fail")
+    assert res["success"] is False
+    assert res["rolled_back_disk"] is True
+    assert f1.read_text(encoding="utf-8") == "after_edit"
+
+
 def test_git_engine_snapshot_ref_preserves_index_and_handles_errors(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()

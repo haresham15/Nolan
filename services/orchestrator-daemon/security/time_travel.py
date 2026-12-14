@@ -418,11 +418,16 @@ class ThreadTimeTravelManager:
                 try:
                     self._mark_reverted(tid, snap_id)
                 except Exception as exc:
-                    return {
+                    rollback_errors = self._rollback_disk_changes(rollback_buffer)
+                    err_payload: Dict[str, Any] = {
                         "success": False,
                         "thread_id": tid,
                         "error": f"Failed to persist reverted state for snapshot '{snap_id}': {exc}",
+                        "rolled_back_disk": not rollback_errors,
                     }
+                    if rollback_errors:
+                        err_payload["rollback_errors"] = rollback_errors
+                    return err_payload
 
             reverted_at = datetime.now(timezone.utc).isoformat()
             summary = (

@@ -58,3 +58,6 @@ yarn-debug.log*
 yarn-error.log*
 .codegraph/
 *.tsbuildinfo
+*.pid
+services/orchestrator-daemon/artifacts/
+apps/hud-frontend/.next.stale.*/

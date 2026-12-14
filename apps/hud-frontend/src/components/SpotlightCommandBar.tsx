@@ -344,6 +344,7 @@ export function SpotlightCommandBar() {
 
       if (e.key === "Escape" && spotlightOpen) {
         e.preventDefault();
+        e.stopPropagation();
         setSpotlightOpen(false);
       }
     };

@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
+from fastapi.testclient import TestClient
 from PIL import Image
 
 daemon_dir = Path(__file__).resolve().parent.parent
@@ -642,5 +643,88 @@ async def test_windows_uia_backend_initializes_com_in_worker_thread(monkeypatch)
     assert worker_tid != main_tid
     assert events[1][1] == worker_tid
     assert events[2][1] == worker_tid
+
+
+@pytest.mark.asyncio
+async def test_powershell_bridge_blocks_restricted_system_paths():
+    engine = HybridComputerUseEngine(permission_eng=PermissionEngine())
+    for bad_cmd in [
+        r"Get-Content C:\Windows\System32\drivers\etc\hosts",
+        r"Get-ChildItem C:\Users\hares\.ssh",
+        "Get-Content $env:appdata\\secret.json",
+    ]:
+        res = await engine.execute(
+            ComputerActionRequest(
+                action="uia_read",
+                app_bridge="powershell",
+                target_label=bad_cmd,
+                payload={"command": bad_cmd},
+            )
+        )
+        assert res["ok"] is False
+        assert res["rejected"] is True
+        assert res["hard_blocked"] is True
+
+
+def test_tier2_computer_use_gate_approve_and_deny_resume_via_http():
+    import main as daemon_main
+    from integrations import computer_use as cu_singleton
+
+    cu_singleton.reset_abort()
+    daemon_main.permission_engine.reset_abort()
+    executed_targets = []
+
+    class FakeBackend:
+        def uia_find_and_invoke(self, target, window, action):
+            executed_targets.append((target, window, action))
+            return {"ok": True, "handled": True, "layer": "UIA", "control_name": target}
+
+        def send_input(self, x, y, action, text=None, payload=None):
+            return {"ok": True}
+
+    old_backend = cu_singleton._backend
+    cu_singleton._backend = FakeBackend()
+    try:
+        with TestClient(daemon_main.app) as client:
+            gate_resp = client.post(
+                "/api/v1/computer_use/execute",
+                json={"action": "click", "target_label": "Send", "window_title": "Outlook"},
+            )
+            assert gate_resp.status_code == 200
+            gate_data = gate_resp.json()
+            assert gate_data["status"] == "WAITING_APPROVAL"
+            gate_id = gate_data["gate_id"]
+            assert executed_targets == []
+
+            approve_resp = client.post(
+                f"/api/v1/permissions/{gate_id}/resolve",
+                json={"gate_id": gate_id, "resolution": "APPROVED", "resolved_by": "UI_CLICK"},
+            )
+            assert approve_resp.status_code == 200
+            approve_body = approve_resp.json()
+            assert approve_body["success"] is True
+            assert approve_body["resumed"] is True
+            assert approve_body["computer_use"]["ok"] is True
+            assert approve_body["computer_use"]["layer"] == "UIA"
+            assert executed_targets == [("Send", "Outlook", "click")]
+
+            # Now test DENIED path does NOT execute
+            deny_gate_resp = client.post(
+                "/api/v1/computer_use/execute",
+                json={"action": "click", "target_label": "Publish", "window_title": "Blog"},
+            )
+            deny_gid = deny_gate_resp.json()["gate_id"]
+            deny_resp = client.post(
+                f"/api/v1/permissions/{deny_gid}/resolve",
+                json={"gate_id": deny_gid, "resolution": "DENIED", "resolved_by": "UI_CLICK"},
+            )
+            assert deny_resp.status_code == 200
+            deny_body = deny_resp.json()
+            assert deny_body["resumed"] is True
+            assert deny_body["computer_use"]["denied"] is True
+            assert len(executed_targets) == 1
+    finally:
+        cu_singleton._backend = old_backend
+
 
 

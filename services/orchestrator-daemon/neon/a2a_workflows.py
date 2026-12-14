@@ -22,8 +22,11 @@ from contracts.schemas import (
     A2APerformative,
 )
 from hydrogen_router.ast_slicer import ast_slicer
+from security.path_sandbox import PathSandbox, sandbox
 from security.secret_scrubber import scrubber
 from workspace.blackboard import blackboard_vault
+
+path_sandbox: PathSandbox = sandbox
 
 from .a2a_bus import a2a_bus
 from .capability_registry import capability_registry
@@ -128,6 +131,9 @@ async def run_scout_builder_verifier(
     3. Publishes `ARTIFACT_HANDOFF` (hop 1) to discovered builder (`claude-code` / `agy`).
     4. Writes builder patch proposal to `blackboard_vault` and publishes `CRITIQUE` (hop 2) back to verifier.
     """
+    if not path_sandbox.is_path_safe(repo_file, is_write=True):
+        raise PermissionError(f"Repository file outside approved workspace sandbox: {repo_file}")
+
     scout_id = _discover_agent("context_compression", fallback="homelab-qwen-35b", max_cost_tier="LOCAL_FREE")
     builder_id = _discover_agent("patch_diff", fallback="claude-code", exclude_agent_id=scout_id)
     verifier_id = _discover_agent("code_review", fallback=scout_id)

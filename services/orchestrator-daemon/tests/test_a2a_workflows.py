@@ -43,6 +43,7 @@ from neon.a2a_workflows import (
 )
 from neon.capability_registry import AgentCapabilityRegistry
 from security import permission_engine
+from security.path_sandbox import PathSandbox
 from workspace.blackboard import BlackboardVault
 
 
@@ -62,6 +63,7 @@ async def test_scout_builder_verifier_writes_blackboard_and_hops(tmp_path, monke
     monkeypatch.setattr(wf, "a2a_bus", bus)
     monkeypatch.setattr(wf, "blackboard_vault", vault)
     monkeypatch.setattr(wf, "capability_registry", registry)
+    monkeypatch.setattr(wf, "path_sandbox", PathSandbox(allowed_roots=[str(tmp_path)], allow_temp=True))
 
     sample = tmp_path / "broker.py"
     sample.write_text("def handle_msg(x):\n    return x\n\ndef unrelated(y):\n    return y * 2\n")
@@ -102,6 +104,7 @@ async def test_scout_builder_verifier_discovers_agents_from_registry(tmp_path, m
     monkeypatch.setattr(wf, "a2a_bus", bus)
     monkeypatch.setattr(wf, "blackboard_vault", vault)
     monkeypatch.setattr(wf, "capability_registry", registry)
+    monkeypatch.setattr(wf, "path_sandbox", PathSandbox(allowed_roots=[str(tmp_path)], allow_temp=True))
 
     sample = tmp_path / "service.py"
     sample.write_text("def run():\n    return True\n")
@@ -119,6 +122,7 @@ async def test_live_local_escalation_blocked_and_clean_paths(tmp_path, monkeypat
     monkeypatch.setattr(wf, "a2a_bus", bus)
     monkeypatch.setattr(wf, "blackboard_vault", vault)
     monkeypatch.setattr(wf, "capability_registry", registry)
+    monkeypatch.setattr(wf, "path_sandbox", PathSandbox(allowed_roots=[str(tmp_path)], allow_temp=True))
 
     fake_rpc = AsyncMock(return_value={"ok": True, "url": "https://example.com/pricing", "dom_nodes": 12})
     monkeypatch.setattr(wf.dia_bridge, "rpc", fake_rpc)
@@ -184,6 +188,7 @@ async def test_peer_review_gate_catches_leaked_secret_before_drawer(tmp_path, mo
     monkeypatch.setattr(wf, "a2a_bus", bus)
     monkeypatch.setattr(wf, "blackboard_vault", vault)
     monkeypatch.setattr(wf, "capability_registry", registry)
+    monkeypatch.setattr(wf, "path_sandbox", PathSandbox(allowed_roots=[str(tmp_path)], allow_temp=True))
 
     secret_val = "sk-proj-abcdefghijklmnopqrstuvwxyz12345678"
     verdict = await peer_review_tier2_payload(
@@ -210,6 +215,7 @@ async def test_peer_review_gate_catches_destructive_rules_and_passes_clean(tmp_p
     monkeypatch.setattr(wf, "a2a_bus", bus)
     monkeypatch.setattr(wf, "blackboard_vault", vault)
     monkeypatch.setattr(wf, "capability_registry", registry)
+    monkeypatch.setattr(wf, "path_sandbox", PathSandbox(allowed_roots=[str(tmp_path)], allow_temp=True))
 
     v_rm = await peer_review_tier2_payload(
         thread_id=f"t_rm_{uuid.uuid4().hex[:6]}",
@@ -254,6 +260,7 @@ async def test_dag_executor_tier2_peer_review_blocks_leak_without_gate(tmp_path,
     monkeypatch.setattr(wf, "a2a_bus", bus)
     monkeypatch.setattr(wf, "blackboard_vault", vault)
     monkeypatch.setattr(wf, "capability_registry", registry)
+    monkeypatch.setattr(wf, "path_sandbox", PathSandbox(allowed_roots=[str(tmp_path)], allow_temp=True))
     monkeypatch.setattr(dag_exec_mod, "a2a_bus", bus)
 
     events = []
@@ -369,6 +376,7 @@ async def test_live_local_escalation_returns_escalated_when_hop2_rejected(tmp_pa
     monkeypatch.setattr(wf, "a2a_bus", bus)
     monkeypatch.setattr(wf, "blackboard_vault", vault)
     monkeypatch.setattr(wf, "capability_registry", registry)
+    monkeypatch.setattr(wf, "path_sandbox", PathSandbox(allowed_roots=[str(tmp_path)], allow_temp=True))
 
     fake_rpc = AsyncMock(return_value={"ok": True})
     monkeypatch.setattr(wf.dia_bridge, "rpc", fake_rpc)
@@ -412,6 +420,7 @@ async def test_dag_executor_tier2_no_duplicate_escalation_with_bound_method(tmp_
     monkeypatch.setattr(wf, "a2a_bus", bus)
     monkeypatch.setattr(wf, "blackboard_vault", vault)
     monkeypatch.setattr(wf, "capability_registry", registry)
+    monkeypatch.setattr(wf, "path_sandbox", PathSandbox(allowed_roots=[str(tmp_path)], allow_temp=True))
     monkeypatch.setattr(dag_exec_mod, "a2a_bus", bus)
 
     events = []
@@ -501,6 +510,7 @@ def test_a2a_scout_verify_http_endpoint(tmp_path, monkeypatch):
     monkeypatch.setattr(wf, "a2a_bus", bus)
     monkeypatch.setattr(wf, "blackboard_vault", vault)
     monkeypatch.setattr(wf, "capability_registry", registry)
+    monkeypatch.setattr(wf, "path_sandbox", PathSandbox(allowed_roots=[str(tmp_path)], allow_temp=True))
 
     sample = tmp_path / "worker.py"
     sample.write_text("async def process_job(job_id: str):\n    return {'ok': True, 'job_id': job_id}\n")
@@ -522,3 +532,15 @@ def test_a2a_scout_verify_http_endpoint(tmp_path, monkeypatch):
         assert body["status"] == "VERIFIED"
         assert body["hops"] == 2
         assert body["artifact_uri"].startswith(f"workspace://artifacts/{tid}/")
+
+        # Disallowed system path must fail with HTTP 403 PermissionError
+        blocked = client.post(
+            "/api/v1/a2a/workflows/scout_verify",
+            json={
+                "thread_id": f"{tid}_blocked",
+                "repo_file": r"C:\Windows\System32\drivers\etc\hosts",
+                "target_symbols": [],
+                "goal": "Read system file",
+            },
+        )
+        assert blocked.status_code == 403
