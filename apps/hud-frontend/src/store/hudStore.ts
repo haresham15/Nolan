@@ -960,7 +960,7 @@ export const useJarvisHudStore = create<JarvisHudState>((set, get) => ({
       id: "init-1",
       sender: "NOLAN",
       text: "Online and ready, Nunu. All neural subsystems, MCP client pools, and local telemetry bridges are reporting nominal.",
-      timestamp: new Date().toLocaleTimeString(),
+      timestamp: "BOOT",
     },
   ],
   currentDag: null,

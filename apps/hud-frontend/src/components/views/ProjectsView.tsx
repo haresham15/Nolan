@@ -214,8 +214,8 @@ export function ProjectsView() {
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-16 font-sans select-none">
       {/* Top Project Summary Banner */}
-      <div className="nolan-brutal-card p-6 bg-[#0D1117] flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
-        <div>
+      <div className="nolan-brutal-card p-6 bg-[#0D1117] flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 min-w-0 max-w-full">
+        <div className="min-w-0 max-w-full">
           <div className="flex items-center gap-2 mb-1.5 flex-wrap">
             <span className="text-[11px] font-medium text-neutral-400">
               Active Project
@@ -234,7 +234,7 @@ export function ProjectsView() {
           <h1 className="text-xl font-bold text-white tracking-tight">
             {current?.name || "CustomJarvisConnector"}
           </h1>
-          <p className="text-xs font-mono text-neutral-400 mt-1 truncate max-w-2xl">
+          <p className="text-xs font-mono text-neutral-400 mt-1 truncate max-w-full">
             {current?.path || "c:\\Users\\hares\\OneDrive\\Desktop\\CS_Projects\\CustomJarvisConnector"}
           </p>
           {current?.description && (
@@ -279,7 +279,7 @@ export function ProjectsView() {
 
       {/* Navigation Tabs */}
       <div className="flex items-center justify-between border-b border-white/10 pb-2 gap-4 flex-wrap">
-        <div className="flex gap-2">
+        <div className="flex gap-2 flex-wrap max-w-full">
           <button
             onClick={() => setActiveTab("projects")}
             className={`px-3.5 py-1.5 rounded-t font-mono text-xs font-bold transition-colors duration-150 motion-reduce:transition-none border border-b-0 cursor-pointer ${

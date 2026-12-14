@@ -11,6 +11,9 @@ daemon_dir = Path(__file__).resolve().parent.parent
 root_dir = daemon_dir.parent.parent
 sys.path.insert(0, str(daemon_dir))
 sys.path.insert(0, str(root_dir / "packages" / "contracts" / "python"))
+sys.path.insert(0, str(root_dir / "packages" / "hydrogen-router"))
+sys.path.insert(0, str(root_dir / "packages" / "voice-pipeline"))
+sys.path.insert(0, str(root_dir / "packages" / "mcp-servers"))
 
 from autonomy.event_bus import EventBus
 from contracts.schemas import (

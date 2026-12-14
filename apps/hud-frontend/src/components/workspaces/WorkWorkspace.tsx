@@ -182,12 +182,12 @@ export function WorkWorkspace() {
           </div>
 
           {activeProject && (
-            <div className="flex items-center gap-2 text-[11px] font-mono text-[#8492A6]">
-              <GitBranch className="w-3.5 h-3.5 text-[#00E5FF]" aria-hidden="true" />
-              <span className="text-[#F4F7FB]">{activeProject.name}</span>
-              <span className="text-[#00E5FF]">{activeProject.branch}</span>
+            <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full text-[11px] font-mono text-[#8492A6]">
+              <GitBranch className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" aria-hidden="true" />
+              <span className="text-[#F4F7FB] truncate">{activeProject.name}</span>
+              <span className="text-[#00E5FF] truncate">{activeProject.branch}</span>
               {activeProject.is_dirty && (
-                <span className="text-[#FF4D1C]">modified</span>
+                <span className="text-[#FF4D1C] shrink-0">modified</span>
               )}
             </div>
           )}
@@ -209,15 +209,15 @@ export function WorkWorkspace() {
                 key={pill.key}
                 type="button"
                 onClick={() => void handleSelectPill(pill)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-mono border transition-colors duration-150 motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00E5FF] ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-mono border max-w-full min-w-0 transition-colors duration-150 motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00E5FF] ${
                   isSelected
                     ? "bg-[#00E5FF]/15 border-[#00E5FF]/50 text-[#00E5FF] font-semibold"
                     : "bg-[#121721] border-white/10 text-[#8492A6] hover:text-[#F4F7FB] hover:border-white/20"
                 }`}
               >
-                <span>{pill.label}</span>
+                <span className="truncate">{pill.label}</span>
                 {pill.project?.branch && (
-                  <span className="text-[10px] opacity-75">/{pill.project.branch}</span>
+                  <span className="text-[10px] opacity-75 truncate">/{pill.project.branch}</span>
                 )}
               </button>
             );

@@ -193,3 +193,55 @@ def test_connector_endpoints():
     assert "success" in res_auth.json()
 
 
+def test_v3_1_a2a_blackboard_computer_use_clipboard_and_abort_smoke():
+    import uuid
+    from integrations.computer_use import computer_use
+    from security.permission_engine import permission_engine
+
+    with TestClient(app) as local_client:
+        cap_res = local_client.get("/api/v1/agents/capabilities")
+        assert cap_res.status_code == 200
+        cap_body = cap_res.json()
+        assert cap_body["success"] is True
+        assert any(a["agent_id"] == "homelab-qwen-35b" for a in cap_body["capabilities"])
+
+        a2a_res = local_client.get("/api/v1/a2a/messages")
+        assert a2a_res.status_code == 200
+        assert a2a_res.json()["success"] is True
+
+        cu_status = local_client.get("/api/v1/computer_use/status")
+        assert cu_status.status_code == 200
+        assert cu_status.json()["success"] is True
+
+        clip_res = local_client.get("/api/v1/clipboard/latest")
+        assert clip_res.status_code == 200
+        assert clip_res.json()["success"] is True
+
+        tid = f"smoke_{uuid.uuid4().hex[:8]}"
+        bb_res = local_client.get(f"/api/v1/artifacts/blackboard/{tid}")
+        assert bb_res.status_code == 200
+        assert bb_res.json()["artifacts"] == []
+
+        snap_res = local_client.get(f"/api/v1/threads/{tid}/snapshots")
+        assert snap_res.status_code == 200
+        assert snap_res.json()["snapshots"] == []
+
+        # Activate Ghost Desktop session and verify /api/v1/abort resets computer_use cleanly
+        computer_use.reset_abort()
+        permission_engine.reset_abort()
+        session = computer_use.start_ghost_session(preferred_mode="virtual_desktop", probe_override=True)
+        assert session["active"] is True
+
+        abort_res = local_client.post("/api/v1/abort")
+        assert abort_res.status_code == 200
+        assert abort_res.json()["status"] == "ABORTED"
+
+        after_abort = local_client.get("/api/v1/computer_use/status").json()
+        assert after_abort["active"] is False
+        assert after_abort["perimeter_active"] is False
+
+        computer_use.reset_abort()
+        permission_engine.reset_abort()
+
+
+

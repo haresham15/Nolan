@@ -56,7 +56,7 @@ export function OrbView() {
       id: "nolan-welcome",
       role: "NOLAN",
       text: "Nolan Neural Sphere online, sir. Connect Gemini 3.8 Live voice or dispatch a multi-agent Neon plan below.",
-      timestamp: new Date().toLocaleTimeString(),
+      timestamp: "BOOT",
     },
   ]);
 

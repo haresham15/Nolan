@@ -92,12 +92,12 @@ export function ChatDrawer({
           onChange={(e) => setInput(e.target.value)}
           placeholder={placeholder}
           aria-label="Message Nolan"
-          className="flex-1 px-3 py-1.5 rounded-lg bg-neutral-900/90 border border-neutral-700/80 text-xs text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus:border-amber-400"
+          className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-neutral-900/90 border border-neutral-700/80 text-xs text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus:border-amber-400"
         />
         <button
           type="submit"
           aria-label="Send message"
-          className="px-3 py-1.5 rounded-lg bg-amber-400 text-neutral-950 font-semibold text-xs hover:bg-amber-300 inline-flex items-center gap-1"
+          className="shrink-0 px-3 py-1.5 rounded-lg bg-amber-400 text-neutral-950 font-semibold text-xs hover:bg-amber-300 inline-flex items-center gap-1"
         >
           <Send className="w-3.5 h-3.5" aria-hidden="true" />
         </button>

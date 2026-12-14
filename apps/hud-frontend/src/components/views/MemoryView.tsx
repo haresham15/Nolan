@@ -187,7 +187,7 @@ export function MemoryView() {
 
       {/* Filter Bar */}
       <div className="flex items-center justify-between gap-4 flex-wrap">
-        <div className="flex items-center gap-1.5 bg-jarvis-panel rounded-lg p-1 border border-jarvis-border text-xs font-mono">
+        <div className="flex flex-wrap items-center gap-1.5 bg-jarvis-panel rounded-lg p-1 border border-jarvis-border text-xs font-mono max-w-full">
           {["ALL", "CODING", "SMART_HOME", "SCHOOL", "PERSONAL"].map((ns) => (
             <button
               key={ns}
@@ -203,14 +203,14 @@ export function MemoryView() {
           ))}
         </div>
 
-        <div className="relative">
+        <div className="relative w-full sm:w-auto">
           <Search className="w-3.5 h-3.5 text-neutral-500 absolute left-2.5 top-2.5" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search memories..."
-            className="bg-jarvis-panel border border-jarvis-border rounded-lg pl-8 pr-3 py-1.5 text-xs text-neutral-200 placeholder-neutral-500 focus:outline-none font-mono"
+            className="w-full sm:w-52 bg-jarvis-panel border border-jarvis-border rounded-lg pl-8 pr-3 py-1.5 text-xs text-neutral-200 placeholder-neutral-500 focus:outline-none font-mono"
           />
         </div>
       </div>

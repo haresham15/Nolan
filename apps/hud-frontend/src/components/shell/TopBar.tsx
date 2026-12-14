@@ -67,7 +67,7 @@ export function TopBar() {
           </span>
         </div>
 
-        <nav aria-label="Workspace tabs" className="flex items-center gap-1">
+        <nav aria-label="Workspace tabs" className="hidden md:flex items-center gap-1 whitespace-nowrap shrink-0">
           {WORKSPACE_TABS.map((tab) => {
             const isActive = activeWorkspace === tab.id;
             return (
@@ -135,7 +135,7 @@ export function TopBar() {
         >
           <Search className="w-3.5 h-3.5 text-[#8492A6]" aria-hidden="true" />
           <span className="hidden xl:inline text-[#8492A6]">Search</span>
-          <kbd className="text-[10px] bg-[#0D1117] px-1.5 py-0.5 rounded border border-white/10 text-[#8492A6] font-mono">
+          <kbd className="hidden sm:inline text-[10px] bg-[#0D1117] px-1.5 py-0.5 rounded border border-white/10 text-[#8492A6] font-mono">
             Ctrl+K
           </kbd>
         </button>
