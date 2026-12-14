@@ -32,6 +32,7 @@ export function BottomTelemetryBar() {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === "F12") {
         e.preventDefault();
         void emergencyAbort();

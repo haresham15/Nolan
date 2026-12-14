@@ -345,14 +345,15 @@ export function SpotlightCommandBar() {
       if (e.key === "Escape" && spotlightOpen) {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         setSpotlightOpen(false);
       }
     };
 
-    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown, true);
 
     return () => {
-      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keydown", handleKeyDown, true);
     };
   }, [spotlightOpen, setSpotlightOpen]);
 

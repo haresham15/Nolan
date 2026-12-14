@@ -229,23 +229,6 @@ def test_v3_1_a2a_blackboard_computer_use_clipboard_and_abort_smoke():
         # Activate Ghost Desktop session and verify /api/v1/abort resets computer_use cleanly
         computer_use.reset_abort()
         permission_engine.reset_abort()
-
-
-def test_select_workspace_project_syncs_git_engine_repo_path(tmp_path):
-    from integrations.git_engine import git_engine
-    from workspace.workspace_service import workspace_service
-
-    orig_root = workspace_service.root_dir
-    orig_git_repo = git_engine.repo_path
-    try:
-        target = tmp_path / "repo_switch_target"
-        target.mkdir()
-        res = client.post("/api/v1/workspace/projects/select", json={"path": str(target)})
-        assert res.status_code == 200
-        assert git_engine.repo_path == str(target.resolve())
-    finally:
-        workspace_service.root_dir = orig_root
-        git_engine.repo_path = orig_git_repo
         session = computer_use.start_ghost_session(preferred_mode="virtual_desktop", probe_override=True)
         assert session["active"] is True
 

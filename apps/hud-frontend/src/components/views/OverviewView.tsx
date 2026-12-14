@@ -326,7 +326,11 @@ export function OverviewView() {
             <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
               <button
                 type="button"
-                onClick={() => resolveGate(pendingGates[0].gate_id, "APPROVED")}
+                onClick={() => {
+                  void resolveGate(pendingGates[0].gate_id, "APPROVED").catch((err) =>
+                    console.error("Failed to approve gate:", err)
+                  );
+                }}
                 className="px-3.5 py-1.5 rounded bg-amber-400 hover:bg-amber-300 text-neutral-950 font-sans font-semibold text-xs transition-colors"
               >
                 Approve
@@ -420,7 +424,11 @@ export function OverviewView() {
                             type="button"
                             onClick={() => {
                               const matchingGate = pendingGates.find((g) => g.dag_id === task.id) || pendingGates[0];
-                              if (matchingGate) resolveGate(matchingGate.gate_id, "APPROVED");
+                              if (matchingGate) {
+                                void resolveGate(matchingGate.gate_id, "APPROVED").catch((err) =>
+                                  console.error("Failed to approve gate:", err)
+                                );
+                              }
                             }}
                             className="px-2.5 py-1 rounded bg-amber-400 hover:bg-amber-300 text-neutral-950 text-xs font-semibold"
                           >

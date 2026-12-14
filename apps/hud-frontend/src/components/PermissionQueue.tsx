@@ -111,7 +111,11 @@ export function PermissionQueue() {
 
             <div className="flex items-center justify-end gap-2 pt-1 border-t border-jarvis-border/40">
               <button
-                onClick={() => resolveGate(gate.gate_id, "DENIED")}
+                onClick={() => {
+                  void resolveGate(gate.gate_id, "DENIED").catch((err) =>
+                    console.error("Failed to deny gate:", err)
+                  );
+                }}
                 className="px-3 py-1.5 rounded bg-jarvis-card hover:bg-jarvis-border text-xs font-mono text-neutral-300 border border-jarvis-border flex items-center gap-1 transition-colors"
               >
                 <X className="w-3 h-3 text-red-400" />
@@ -119,9 +123,11 @@ export function PermissionQueue() {
               </button>
 
               <button
-                onClick={() =>
-                  resolveGate(gate.gate_id, "APPROVED", passkeyInput[gate.gate_id])
-                }
+                onClick={() => {
+                  void resolveGate(gate.gate_id, "APPROVED", passkeyInput[gate.gate_id]).catch((err) =>
+                    console.error("Failed to approve gate:", err)
+                  );
+                }}
                 className="px-3 py-1.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-xs font-mono text-amber-300 border border-amber-500/50 flex items-center gap-1 transition-colors"
               >
                 <Check className="w-3 h-3" />
